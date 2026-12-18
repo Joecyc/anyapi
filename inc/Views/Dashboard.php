@@ -11,6 +11,8 @@ namespace Anyapi\Views;
 
 use Anyapi\Admin;
 use Anyapi\Anyapi;
+use Anyapi\Controller\GoogleConnect;
+use Anyapi\Controller\SlackConnect;
 use Anyapi\PlanHelper;
 
 class Dashboard {
@@ -118,6 +120,8 @@ class Dashboard {
 
     $integrations        = get_option( 'anyapi_wc_orderapi', array() );
     $has_no_integrations = empty( $integrations );
+    // Keep the guide up until the first successful call (log counts are cached for 5 minutes).
+    $show_onboarding     = $has_no_integrations || null === Admin::getLog( 'first_success_days' );
 
     $plan       = PlanHelper::currentPlan();
     $limits     = PlanHelper::currentLimits();
@@ -138,8 +142,8 @@ class Dashboard {
       <div class="anyapi-dash-topbar">
         <h1 class="wp-heading-inline"><?php esc_html_e( 'Dashboard', 'anyapi' ); ?></h1>
         <span id="anyapi-last-updated">
-          <?php esc_html_e( 'Last update:', 'anyapi' ); ?>
-          <span id="update-time"><?php esc_html_e( 'Just a moment', 'anyapi' ); ?></span>
+          <?php esc_html_e( 'Updated', 'anyapi' ); ?>
+          <span id="update-time"><?php echo esc_html( wp_date( 'H:i' ) ); ?></span>
         </span>
       </div>
 
@@ -199,7 +203,7 @@ class Dashboard {
 
       <div class="anyapi-main-content">
         <?php self::versionCard(); ?>
-        <?php if ( $has_no_integrations ) : self::onboardingPanel(); endif; ?>
+        <?php if ( $show_onboarding ) : self::onboardingPanel(); endif; ?>
         <?php self::statusCard(); ?>
         <?php self::chartCard(); ?>
         <?php self::logSection( $has_no_integrations ); ?>
@@ -215,56 +219,113 @@ class Dashboard {
 
     $template_url = admin_url( 'admin.php?page=anyapi_templates' );
     $manual_url   = admin_url( 'admin.php?page=anyapi_orderapi' );
-    $guide_url    = anyapi_utm_url( 'https://anyapiplugin.com/documentation', 'dashboard', 'onboarding' );
+    $settings_url = admin_url( 'admin.php?page=anyapi_settings' );
+    $google_ok    = ! empty( GoogleConnect::status()['connected'] );
+    $slack_ok     = ! empty( SlackConnect::status()['connected'] );
+    $guide_url    = anyapi_utm_url( 'https://anyapiplugin.com/docs/woocommerce-api-integration-setup/', 'dashboard', 'onboarding' );
 
     $steps = array(
       array(
         'title' => __( 'Pick a template', 'anyapi' ),
-        'desc'  => __( 'Start from a ready-made preset for a common use case.', 'anyapi' ),
+        'desc'  => __( 'Start from a ready-made preset for a common use case, or build one manually.', 'anyapi' ),
       ),
       array(
-        'title' => __( 'Add your destination', 'anyapi' ),
-        'desc'  => __( "Enter the email, URL, or API key you're sending orders to.", 'anyapi' ),
+        'title' => __( 'Choose where orders go', 'anyapi' ),
+        'desc'  => __( 'Enter a webhook URL or email address, or pick a spreadsheet or Slack channel.', 'anyapi' ),
+        'url'   => $settings_url,
+        'link'  => __( 'Open Settings →', 'anyapi' ),
       ),
       array(
         'title' => __( 'Save & go live', 'anyapi' ),
-        'desc'  => __( 'Your next order automatically triggers the integration.', 'anyapi' ),
+        'desc'  => __( 'Your integration fires each time the order event you chose happens.', 'anyapi' ),
       ),
     );
     ?>
-    <div class="anyapi-onboarding-panel">
+    <div id="anyapi-onboarding-bar" class="anyapi-onboarding-bar">
+      <div class="aop-icon aop-icon--sm" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg>
+      </div>
+      <span class="aop-bar-title"><?php esc_html_e( 'Set up your first integration', 'anyapi' ); ?></span>
+      <button type="button" id="anyapi-onboarding-show" class="aop-toggle aop-toggle--show" aria-expanded="false" aria-controls="anyapi-onboarding">
+        <?php esc_html_e( 'Show', 'anyapi' ); ?> <span aria-hidden="true">▾</span>
+      </button>
+    </div>
+
+    <div id="anyapi-onboarding" class="anyapi-onboarding-panel">
 
       <div class="aop-header">
-        <div class="aop-icon" aria-hidden="true">🚀</div>
+        <div class="aop-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg>
+        </div>
         <div class="aop-heading">
           <h2 class="aop-title"><?php esc_html_e( 'Set up your first integration', 'anyapi' ); ?></h2>
           <p class="aop-subcopy">
-            <?php esc_html_e( 'Connect a WooCommerce order event to an API, Slack channel, or email — no code required.', 'anyapi' ); ?>
+            <?php esc_html_e( 'Send WooCommerce order events to an API or webhook, a Google Sheet, a Slack channel, or an email inbox — no code required.', 'anyapi' ); ?>
           </p>
+        </div>
+        <button type="button" id="anyapi-onboarding-hide" class="aop-toggle aop-toggle--hide" aria-expanded="true" aria-controls="anyapi-onboarding">
+          <?php esc_html_e( 'Hide', 'anyapi' ); ?> <span aria-hidden="true">▴</span>
+        </button>
+      </div>
+
+      <div class="aop-dests">
+        <div class="aop-dest">
+          <svg class="aop-dest-icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m16 18 6-6-6-6"/><path d="m8 6-6 6 6 6"/></svg>
+          <div class="aop-dest-title"><?php esc_html_e( 'API / Webhook', 'anyapi' ); ?></div>
+          <div class="aop-dest-note"><?php esc_html_e( 'Paste the endpoint URL', 'anyapi' ); ?></div>
+        </div>
+        <div class="aop-dest">
+          <svg class="aop-dest-icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M3 15h18M9 3v18"/></svg>
+          <div class="aop-dest-title"><?php esc_html_e( 'Google Sheets', 'anyapi' ); ?></div>
+          <?php if ( $google_ok ) : ?>
+            <div class="aop-dest-note"><?php esc_html_e( 'Pick a spreadsheet in the wizard', 'anyapi' ); ?></div>
+          <?php else : ?>
+            <div class="aop-dest-note aop-dest-note--action"><?php esc_html_e( 'Connect Google in Settings first', 'anyapi' ); ?></div>
+          <?php endif; ?>
+        </div>
+        <div class="aop-dest">
+          <svg class="aop-dest-icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+          <div class="aop-dest-title"><?php esc_html_e( 'Slack', 'anyapi' ); ?></div>
+          <?php if ( $slack_ok ) : ?>
+            <div class="aop-dest-note"><?php esc_html_e( 'Webhook URL or a connected channel', 'anyapi' ); ?></div>
+          <?php else : ?>
+            <div class="aop-dest-note">
+              <?php esc_html_e( 'Webhook URL, or', 'anyapi' ); ?>
+              <span class="aop-dest-note--action"><?php esc_html_e( 'connect Slack for channels', 'anyapi' ); ?></span>
+            </div>
+          <?php endif; ?>
+        </div>
+        <div class="aop-dest">
+          <svg class="aop-dest-icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-10 6L2 7"/></svg>
+          <div class="aop-dest-title"><?php esc_html_e( 'Email', 'anyapi' ); ?></div>
+          <div class="aop-dest-note"><?php esc_html_e( 'Enter a recipient address', 'anyapi' ); ?></div>
         </div>
       </div>
 
-      <div class="aop-steps">
+      <ol class="aop-steps">
         <?php foreach ( $steps as $i => $step ) : ?>
-        <div class="aop-step">
-          <div class="aop-step-badge"><?php echo esc_html( $i + 1 ); ?></div>
+        <li class="aop-step">
+          <div class="aop-step-badge" aria-hidden="true"><?php echo esc_html( $i + 1 ); ?></div>
           <div class="aop-step-body">
             <div class="aop-step-title"><?php echo esc_html( $step['title'] ); ?></div>
             <div class="aop-step-desc"><?php echo esc_html( $step['desc'] ); ?></div>
+            <?php if ( isset( $step['url'] ) ) : ?>
+              <a href="<?php echo esc_url( $step['url'] ); ?>" class="aop-step-link"><?php echo esc_html( $step['link'] ); ?></a>
+            <?php endif; ?>
           </div>
-        </div>
+        </li>
         <?php endforeach; ?>
-      </div>
+      </ol>
 
       <div class="aop-actions">
         <a href="<?php echo esc_url( $template_url ); ?>" class="aop-btn-primary">
-          🧩 <?php esc_html_e( 'Start from a template →', 'anyapi' ); ?>
+          <?php esc_html_e( 'Start from a template →', 'anyapi' ); ?>
         </a>
         <a href="<?php echo esc_url( $manual_url ); ?>" class="aop-btn-secondary">
           <?php esc_html_e( 'or build manually →', 'anyapi' ); ?>
         </a>
         <a href="<?php echo esc_url( $guide_url ); ?>" class="aop-btn-tertiary" target="_blank" rel="noopener">
-          📖 <?php esc_html_e( 'View quick-start guide →', 'anyapi' ); ?>
+          <?php esc_html_e( 'Read the quick-start guide →', 'anyapi' ); ?>
         </a>
       </div>
 
@@ -276,27 +337,41 @@ class Dashboard {
 
   public function statusCard() {
 
-    $todayCalls      = Admin::getLog( 'todaycall' );
-    $ytdCalls        = Admin::getLog( 'ytdcall' );
-    $callsChange     = $ytdCalls > 0
-      ? round( ( ( $todayCalls - $ytdCalls ) / $ytdCalls ) * 100, 1 )
-      : ( $todayCalls > 0 ? 100 : 0 );
-    $todaySuccess    = Admin::getLog( 'rate' );
-    $successRate     = $todayCalls > 0 ? round( ( $todaySuccess / $todayCalls ) * 100, 2 ) : 0;
-    $noCallsToday    = ( (int) $todayCalls === 0 ); // Neutral state when there are no calls today
-    $avgLatency      = (int) round( Admin::getLog( 'latency' ) ?: 0 );
-    $activeEndpoints = Admin::getLog( 'endpoints' ) ?: 0;
+    $todayCalls   = (int) Admin::getLog( 'todaycall' );
+    $ytdCalls     = (int) Admin::getLog( 'ytdcall' );
+    $callsChange  = $ytdCalls > 0 ? round( ( ( $todayCalls - $ytdCalls ) / $ytdCalls ) * 100, 1 ) : 0;
+    $todaySuccess = Admin::getLog( 'rate' );
+    $successRate  = $todayCalls > 0 ? round( ( $todaySuccess / $todayCalls ) * 100, 2 ) : 0;
+    $noCallsToday = ( 0 === $todayCalls ); // Neutral state when there are no calls today
+
+    // Test for null before casting: no timed call today is not the same as 0 ms.
+    $latencyRaw = Admin::getLog( 'latency' );
+    $noLatency  = ( null === $latencyRaw );
+    $avgLatency = (int) round( (float) $latencyRaw );
+
+    $integrations = get_option( 'anyapi_wc_orderapi', array() );
+    $integrations = is_array( $integrations ) ? $integrations : array();
+    $totalCount   = count( $integrations );
+    $activeCount  = count( array_filter( $integrations, fn( $item ) => 'active' === ( $item['status'] ?? 'active' ) ) );
     ?>
     <div class="anyapi-grid">
 
       <div class="anyapi-card stat-card">
         <div class="stat-card-label"><?php esc_html_e( 'API Calls Today', 'anyapi' ); ?></div>
-        <div class="stat-card-value"><?php echo number_format( $todayCalls ); ?></div>
-        <div class="stat-chip <?php echo $callsChange >= 0 ? 'chip-up' : 'chip-down'; ?>">
-          <?php echo $callsChange >= 0 ? '▲' : '▼'; ?>
-          <?php echo esc_html( abs( $callsChange ) ); ?>%
-          <?php esc_html_e( 'vs yesterday', 'anyapi' ); ?>
-        </div>
+        <div class="stat-card-value"><?php echo esc_html( number_format( $todayCalls ) ); ?></div>
+        <?php if ( 0 === $ytdCalls ) : ?>
+          <div class="stat-chip chip-mute">
+            <?php echo $noCallsToday
+              ? esc_html__( 'No calls yet today', 'anyapi' )
+              : esc_html__( 'No calls yesterday', 'anyapi' ); ?>
+          </div>
+        <?php else : ?>
+          <div class="stat-chip <?php echo $callsChange >= 0 ? 'chip-up' : 'chip-down'; ?>">
+            <?php echo $callsChange >= 0 ? '▲' : '▼'; ?>
+            <?php echo esc_html( abs( $callsChange ) ); ?>%
+            <?php esc_html_e( 'vs yesterday', 'anyapi' ); ?>
+          </div>
+        <?php endif; ?>
       </div>
 
       <div class="anyapi-card stat-card">
@@ -315,19 +390,48 @@ class Dashboard {
       </div>
 
       <div class="anyapi-card stat-card">
-        <div class="stat-card-label"><?php esc_html_e( 'Avg Latency', 'anyapi' ); ?></div>
-        <div class="stat-card-value"><?php echo number_format( $avgLatency ); ?> ms</div>
-        <div class="stat-chip <?php echo $avgLatency < 1800 ? 'chip-up' : 'chip-warn'; ?>">
-          <?php echo $avgLatency < 1800
-            ? '🚀 ' . esc_html__( 'Fast', 'anyapi' )
-            : '🐢 ' . esc_html__( 'Slow', 'anyapi' ); ?>
-        </div>
+        <div class="stat-card-label"><?php esc_html_e( 'Avg Latency Today', 'anyapi' ); ?></div>
+        <?php if ( $noLatency ) : ?>
+          <div class="stat-card-value muted">—</div>
+          <div class="stat-chip chip-mute">
+            <?php echo $noCallsToday
+              ? esc_html__( 'No calls yet today', 'anyapi' )
+              : esc_html__( 'No timed calls today', 'anyapi' ); ?>
+          </div>
+        <?php else : ?>
+          <div class="stat-card-value"><?php echo esc_html( number_format( $avgLatency ) ); ?> ms</div>
+          <div class="stat-chip <?php echo $avgLatency < 1800 ? 'chip-up' : 'chip-warn'; ?>">
+            <?php echo $avgLatency < 1800
+              ? '🚀 ' . esc_html__( 'Fast', 'anyapi' )
+              : '🐢 ' . esc_html__( 'Slow', 'anyapi' ); ?>
+          </div>
+        <?php endif; ?>
       </div>
 
       <div class="anyapi-card stat-card">
-        <div class="stat-card-label"><?php esc_html_e( 'Active Endpoints', 'anyapi' ); ?></div>
-        <div class="stat-card-value"><?php echo esc_html( $activeEndpoints ); ?></div>
-        <div class="stat-chip chip-mute"><?php esc_html_e( 'Unique URLs', 'anyapi' ); ?></div>
+        <div class="stat-card-label"><?php esc_html_e( 'Active Integrations', 'anyapi' ); ?></div>
+        <div class="stat-card-value"><?php echo esc_html( number_format( $activeCount ) ); ?></div>
+        <?php if ( 0 === $totalCount ) : ?>
+          <div class="stat-chip chip-mute"><?php esc_html_e( 'No integrations yet', 'anyapi' ); ?></div>
+        <?php elseif ( $activeCount === $totalCount ) : ?>
+          <div class="stat-chip chip-mute">
+            <?php
+            if ( 1 === $totalCount ) {
+              esc_html_e( '1 saved', 'anyapi' );
+            } else {
+              // translators: %d is the number of saved integrations, all of them active
+              echo esc_html( sprintf( __( 'All %d active', 'anyapi' ), $totalCount ) );
+            }
+            ?>
+          </div>
+        <?php else : ?>
+          <div class="stat-chip <?php echo 0 === $activeCount ? 'chip-warn' : 'chip-mute'; ?>">
+            <?php
+            // translators: %d is the number of saved integrations
+            echo esc_html( sprintf( __( 'of %d saved', 'anyapi' ), $totalCount ) );
+            ?>
+          </div>
+        <?php endif; ?>
       </div>
 
     </div>
@@ -340,7 +444,8 @@ class Dashboard {
 
     // ── Data ──────────────────────────────────────────────────────────────────
     $weekly = Admin::getWeeklyCallData( 7 );
-    $dist   = Admin::getErrorDistribution();
+    $is_starter = ( 'starter' === PlanHelper::currentPlan() );
+    $dist       = Admin::getErrorDistribution( $is_starter ? 10 : null );
 
     $bar_count  = count( $weekly );
     $bar_vals   = array_values( $weekly );
@@ -364,6 +469,7 @@ class Dashboard {
       array( 'key' => '2xx', 'color' => '#00c48c', 'label' => '2xx' ),
       array( 'key' => '4xx', 'color' => '#f59e0b', 'label' => '4xx' ),
       array( 'key' => '5xx', 'color' => '#ff6b6b', 'label' => '5xx' ),
+      array( 'key' => 'other', 'color' => '#6b7280', 'label' => __( 'Other', 'anyapi' ) ),
     );
     $circ = 2 * M_PI * $donut_r;
     ?>
@@ -449,11 +555,15 @@ class Dashboard {
         <div class="chart-header">
           <span class="chart-title"><?php esc_html_e( 'Error Type Distribution', 'anyapi' ); ?></span>
           <span class="chart-total"><?php
-            printf(
-              // translators: %s is the total number of API calls recorded
-              esc_html__( '%s total', 'anyapi' ),
-              '<strong>' . esc_html( number_format( $dist['total'] ) ) . '</strong>'
-            ); ?></span>
+            if ( $is_starter ) {
+              esc_html_e( 'Last 10 calls', 'anyapi' );
+            } else {
+              printf(
+                // translators: %s is the total number of API calls recorded
+                esc_html__( '%s total', 'anyapi' ),
+                '<strong>' . esc_html( number_format( $dist['total'] ) ) . '</strong>'
+              );
+            } ?></span>
         </div>
 
         <?php if ( $dist['total'] === 0 ) : ?>
@@ -516,11 +626,16 @@ class Dashboard {
                 <div class="donut-legend-dot" style="background:<?php echo esc_attr( $seg['color'] ); ?>;"></div>
                 <div class="donut-legend-body">
                   <span class="donut-legend-label"><?php echo esc_html( $seg['label'] ); ?></span>
-                  <span class="donut-legend-pct" style="color:<?php echo esc_attr( $seg['color'] ); ?>;"><?php echo esc_html( $pct ); ?>%</span>
+                  <span class="donut-legend-pct"><?php echo esc_html( $pct ); ?>%</span>
                   <span class="donut-legend-count">(<?php echo esc_html( number_format( $count ) ); ?>)</span>
                 </div>
               </div>
               <?php endforeach; ?>
+              <?php if ( $is_starter ) : ?>
+                <a class="donut-legend-more" href="<?php echo esc_url( admin_url( 'admin.php?page=anyapi_settings#plan' ) ); ?>">
+                  <?php esc_html_e( 'All-time breakdown with Lite →', 'anyapi' ); ?>
+                </a>
+              <?php endif; ?>
             </div>
 
           </div><!-- /chart-donut-wrap -->

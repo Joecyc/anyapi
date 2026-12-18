@@ -160,6 +160,39 @@ document.addEventListener("DOMContentLoaded", function () {
     });
   }
 
+  // == Setup guide hide / show ===============================================
+  // Runs before the guard below: Starter has no #anyapi-logs-body.
+  const COLLAPSE_KEY = "anyapi-onboarding-collapsed";
+  const hideBtn = document.getElementById("anyapi-onboarding-hide");
+  const showBtn = document.getElementById("anyapi-onboarding-show");
+
+  function setOnboardingCollapsed(collapsed) {
+    document.documentElement.classList.toggle(
+      "anyapi-onboarding-collapsed",
+      collapsed,
+    );
+    try {
+      if (collapsed) {
+        window.localStorage.setItem(COLLAPSE_KEY, "1");
+      } else {
+        window.localStorage.removeItem(COLLAPSE_KEY);
+      }
+    } catch (e) {}
+    var next = collapsed ? showBtn : hideBtn;
+    if (next) next.focus();
+  }
+
+  if (hideBtn) {
+    hideBtn.addEventListener("click", function () {
+      setOnboardingCollapsed(true);
+    });
+  }
+  if (showBtn) {
+    showBtn.addEventListener("click", function () {
+      setOnboardingCollapsed(false);
+    });
+  }
+
   // ==========================================================================
   // LOG SECTION GUARD — Starter uses static PHP render, no AJAX table needed
   // ==========================================================================

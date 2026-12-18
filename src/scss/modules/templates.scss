@@ -114,6 +114,14 @@
   background: rgba(93, 95, 239, 0.1);
   color: var(--anyapi-primary);
 }
+.tpl-badge--quiet {
+  background: var(--anyapi-bg2);
+  color: var(--anyapi-text-muted);
+}
+.tpl-badge--over {
+  background: var(--anyapi-paused-badge-bg);
+  color: var(--anyapi-paused-ink);
+}
 .tpl-badge--lite {
   background: rgba(124, 58, 237, 0.1);
   color: #7c3aed;

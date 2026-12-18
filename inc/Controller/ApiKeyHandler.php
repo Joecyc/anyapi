@@ -75,10 +75,19 @@ class ApiKeyHandler {
     $is_new    = empty( $edit_id );
 
     if ( $is_new && $key_limit !== PHP_INT_MAX && count( $keys ) >= $key_limit ) {
+      // Free plan: upgrade modal; other plans: plain note.
+      if ( 'starter' === \Anyapi\PlanHelper::currentPlan() ) {
+        wp_send_json_error( array(
+          'limit_reached' => true,
+          'count'         => count( $keys ),
+          'gate'          => 'key_limit',
+          'upgrade_url'   => $limits['upgrade_url'],
+        ), 403 );
+      }
       wp_send_json_error( array(
-        'message'     => __( 'API Key limit reached for your current plan.', 'anyapi' ),
-        'gate'        => 'key_limit',
-        'upgrade_url' => $limits['upgrade_url'],
+        'limit_reached' => true,
+        'count'         => count( $keys ),
+        'message'       => self::capNote( (int) $key_limit ),
       ), 403 );
     }
 
@@ -242,6 +251,20 @@ class ApiKeyHandler {
   }
 
   /**
+   * Plain note shown on paid plans when the key limit is reached; never mentions upgrading.
+   */
+  public static function capNote( int $limit ): string {
+    $tail = __( 'Inactive keys count too.', 'anyapi' );
+    if ( 1 === $limit ) {
+      /* translators: shown when the plan allows exactly one API key and this site already has it */
+      return __( 'Your plan includes one API key, and this site already has it. Delete it to add a different one.', 'anyapi' ) . ' ' . $tail;
+    }
+    /* translators: %s: number of API keys the plan includes, spelled out; only used for two or more */
+    $text = _n( 'Your plan includes %s API keys, and this site already has that many. Delete one to add another.', 'Your plan includes %s API keys, and this site already has that many. Delete one to add another.', $limit, 'anyapi' );
+    return sprintf( $text, \Anyapi\Views\UpgradeModal::word( $limit ) ) . ' ' . $tail;
+  }
+
+  /**
    * Data passed via wp_localize_script.
    */
   public static function getJsData(): array {
@@ -271,8 +294,6 @@ class ApiKeyHandler {
         'delete_success' => __( 'API Key deleted.', 'anyapi' ),
         'toggle_success' => __( 'Status updated.', 'anyapi' ),
         'save_error'     => __( 'Failed to save. Please check your inputs.', 'anyapi' ),
-        'limit_reached'  => __( 'API Key limit reached. Upgrade to add more.', 'anyapi' ),
-        'key_limit_locked' => __( 'Starter includes one API Key. Lite gives you five, so each service you connect can keep its own credentials.', 'anyapi' ),
         'confirm_delete' => __( 'Delete this key? Integrations using it will stop working.', 'anyapi' ),
         'in_use_error'   => __( 'Cannot delete: this key is in use by active integrations.', 'anyapi' ),
         'new_key_title'  => __( 'New API Key', 'anyapi' ),

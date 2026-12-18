@@ -14,9 +14,15 @@
   --anyapi-primary-glow: rgba(93, 95, 239, 0.18);
   --anyapi-text: #1a1a2e;
   --anyapi-text-muted: #6b7280;
+  --anyapi-text-subtle: #525866;
   --anyapi-success: #00c48c;
   --anyapi-danger: #ff6b6b;
   --anyapi-warn: #f59e0b;
+  --anyapi-paused-bg: #fffbe6;
+  --anyapi-paused-line: #f0d98c;
+  --anyapi-paused-ink: #b3261e;
+  --anyapi-paused-badge-bg: #fdecea;
+  --anyapi-paused-track: #dcdcde;
   --anyapi-shadow: 0 2px 16px rgba(0, 0, 0, 0.07);
   --anyapi-shadow-lg: 0 12px 40px rgba(0, 0, 0, 0.1);
   --anyapi-radius: 16px;
@@ -39,16 +45,58 @@
   --anyapi-primary: #818cf8;
   --anyapi-primary-hover: #9697ff;
   --anyapi-primary-glow: rgba(129, 140, 248, 0.2);
+  // #818cf8 on #161827 is 5.90:1; WP admin #3858e9 is 3.13:1 (GS-21 ③).
+  --anyapi-link: var(--anyapi-primary);
   --anyapi-text: #e2e4f0;
   --anyapi-text-muted: #7b80a8;
+  --anyapi-text-subtle: #8f94b8;
   --anyapi-success: #00d4a0;
   --anyapi-danger: #ff6b9d;
   --anyapi-warn: #fbbf24;
+  --anyapi-paused-bg: #2a2616;
+  --anyapi-paused-line: #4a421f;
+  --anyapi-paused-ink: #e5736d;
+  --anyapi-paused-badge-bg: #2e1a18;
+  --anyapi-paused-track: #2c2f34;
   --anyapi-shadow: 0 2px 16px rgba(0, 0, 0, 0.4);
   --anyapi-shadow-lg: 0 12px 40px rgba(0, 0, 0, 0.5);
   --anyapi-banner-a: #312e81;
   --anyapi-banner-b: #5b21b6;
   --anyapi-banner-c: #9d174d;
+}
+
+// Links with no colour of their own would fall back to the WP admin link colour.
+.dark-mode .st-setting-row__desc a:not([class]),
+.dark-mode .st-setting-row__desc a:not([class]):hover,
+.dark-mode .st-setting-row__desc a:not([class]):focus,
+.dark-mode .anyapi-google-prev__list a:not([class]),
+.dark-mode .anyapi-google-prev__list a:not([class]):hover,
+.dark-mode .anyapi-google-prev__list a:not([class]):focus,
+.dark-mode .help-text a:not([class]),
+.dark-mode .help-text a:not([class]):hover,
+.dark-mode .help-text a:not([class]):focus,
+.dark-mode .basic-mode-info a:not([class]),
+.dark-mode .basic-mode-info a:not([class]):hover,
+.dark-mode .basic-mode-info a:not([class]):focus,
+.dark-mode .step4-hint a:not([class]),
+.dark-mode .step4-hint a:not([class]):hover,
+.dark-mode .step4-hint a:not([class]):focus,
+.dark-mode .summary-value a:not([class]),
+.dark-mode .summary-value a:not([class]):hover,
+.dark-mode .summary-value a:not([class]):focus,
+.dark-mode .oi-col-url a:not([class]),
+.dark-mode .oi-col-url a:not([class]):hover,
+.dark-mode .oi-col-url a:not([class]):focus,
+.dark-mode .oi-detail-item__value a:not([class]),
+.dark-mode .oi-detail-item__value a:not([class]):hover,
+.dark-mode .oi-detail-item__value a:not([class]):focus,
+.dark-mode .al-table a:not([class]),
+.dark-mode .al-table a:not([class]):hover,
+.dark-mode .al-table a:not([class]):focus,
+.dark-mode .avb-title a:not([class]),
+.dark-mode .avb-title a:not([class]):hover,
+.dark-mode .avb-title a:not([class]):focus {
+  color: var(--anyapi-link);
 }
 
 /***********************************************************/
@@ -363,7 +411,7 @@
 
 #anyapi-last-updated {
   font-size: 13px;
-  color: #646970;
+  color: var(--anyapi-text-subtle);
   margin-top: 10px;
   margin-left: 15px;
   white-space: nowrap;
@@ -525,9 +573,21 @@
 
 .anyapi-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 20px;
   margin-bottom: 30px;
+}
+
+@media (max-width: 1100px) {
+  .anyapi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 600px) {
+  .anyapi-grid {
+    grid-template-columns: 1fr;
+  }
 }
 
 .anyapi-card {
@@ -579,7 +639,7 @@
   font-family: var(--anyapi-font-mono);
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: var(--anyapi-text-muted);
+  color: var(--anyapi-text-subtle);
   margin-bottom: 10px;
 }
 
@@ -620,7 +680,7 @@
 
 .chip-up {
   background: rgba(0, 196, 140, 0.12);
-  color: #00916a;
+  color: #047857;
   border: 1px solid rgba(0, 196, 140, 0.2);
 }
 .dark-mode .chip-up {
@@ -650,7 +710,7 @@
 
 .chip-mute {
   background: var(--anyapi-bg2);
-  color: var(--anyapi-text-muted);
+  color: var(--anyapi-text-subtle);
   border: 1px solid var(--anyapi-border);
 }
 
@@ -755,7 +815,7 @@
   padding: 2px 9px;
   border-radius: 20px;
   background: var(--anyapi-bg2);
-  color: var(--anyapi-text-muted);
+  color: var(--anyapi-text-subtle);
   border: 1px solid var(--anyapi-border);
   white-space: nowrap;
   flex-shrink: 0;
@@ -897,6 +957,9 @@
 .chart-donut-svg circle:nth-child(4) {
   animation-delay: 0.25s;
 }
+.chart-donut-svg circle:nth-child(5) {
+  animation-delay: 0.35s;
+}
 
 /* Centre text */
 .donut-centre-val {
@@ -967,12 +1030,23 @@
   font-weight: 800;
   line-height: 1;
   letter-spacing: -0.3px;
+  color: var(--anyapi-text);
 }
 
 .donut-legend-count {
   font-family: var(--anyapi-font-mono);
   font-size: 10px;
   color: var(--anyapi-text-muted);
+}
+
+.chart-donut-legend .donut-legend-more {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--anyapi-primary-hover);
+}
+
+.dark-mode .chart-donut-legend .donut-legend-more {
+  color: var(--anyapi-primary);
 }
 
 /* ── Upgrade prompt row (Lite+ AJAX table) ── */
@@ -1742,7 +1816,7 @@
 /* anyapi-last-updated: was float:right, now flexbox child */
 #anyapi-last-updated {
   font-size: 13px;
-  color: #646970;
+  color: var(--anyapi-text-subtle);
   white-space: nowrap;
 }
 

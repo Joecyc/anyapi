@@ -14,16 +14,6 @@ $is_free          = ( $plan === 'starter' );
 $json_locked      = ! $limits['json_filter'];
 $upgrade_url      = esc_url( $limits['upgrade_url'] );
 
-$used_keys        = \Anyapi\PlanHelper::usedApiKeys();
-$key_limit        = $limits['api_keys_limit'];
-$key_limit_hit    = ( $key_limit !== PHP_INT_MAX && $used_keys >= $key_limit );
-
-$used_calls       = \Anyapi\PlanHelper::usedCallsThisMonth();
-$call_limit       = $limits['monthly_calls'];
-$call_pct         = ( $call_limit !== PHP_INT_MAX && $call_limit > 0 )
-                     ? min( 100, round( ( $used_calls / $call_limit ) * 100 ) )
-                     : -1;
-
 $allowed_triggers = $limits['allowed_triggers'];
 
 // ── Stored API Keys (for select dropdown) ────────────────────────────────────
@@ -50,18 +40,19 @@ $active_keys = array_filter( $stored_keys, fn( $k ) => ( $k['status'] ?? 'active
 // ── Existing integrations (for list table) ────────────────────────────────────
 $integrations_raw = get_option( 'anyapi_wc_orderapi', array() );
 
+// ── Over-limit integrations per type (derived; also records what the notices last showed) ──
+$paused      = \Anyapi\Views\SheetsPaused::refresh();
+$paused_ids  = $paused['ids'];
+$paused_copy = $paused['copy'];
+
 // ── All supported triggers ────────────────────────────────────────────────────
-$all_triggers = array(
-  'watch_orders'           => array( 'icon' => '🛒', 'label' => 'Watch Orders',  'desc' => 'Fires on the thank-you page after checkout' ),
-  'watch_new_orders'       => array( 'icon' => '🆕', 'label' => 'New Order',     'desc' => 'Fires when a new order is created' ),
-  'watch_pending_order'    => array( 'icon' => '⏳', 'label' => 'Pending',       'desc' => 'Order status → pending' ),
-  'watch_processing_order' => array( 'icon' => '⚙️', 'label' => 'Processing',    'desc' => 'Order status → processing' ),
-  'watch_on_hold_order'    => array( 'icon' => '🛑', 'label' => 'On Hold',       'desc' => 'Order status → on-hold' ),
-  'watch_completed_order'  => array( 'icon' => '✅', 'label' => 'Completed',     'desc' => 'Order status → completed' ),
-  'watch_cancelled_order'  => array( 'icon' => '❌', 'label' => 'Cancelled',     'desc' => 'Order status → cancelled' ),
-  'watch_refunded_order'   => array( 'icon' => '💸', 'label' => 'Refunded',      'desc' => 'Order status → refunded' ),
-  'watch_failed_order'     => array( 'icon' => '⚠️', 'label' => 'Failed',        'desc' => 'Order status → failed' ),
-);
+$all_triggers = \Anyapi\Controller\OrderIntegrationHandler::triggerMap();
+
+// ── Spreadsheet destination (read once, not per row) ──────────────────────────
+$sheet_url     = (string) get_option( \Anyapi\Controller\GoogleConnect::OPT_SHEET_URL, '' );
+$sheet_title   = \Anyapi\Controller\GoogleSheets::SHEET_TITLE;
+$sheet_tab     = \Anyapi\Controller\GoogleSheets::TAB_TITLE;
+$sheet_columns = \Anyapi\Controller\GoogleSheets::HEADERS;
 
 // Trigger label lookup for list table
 $trigger_labels = array_map( fn( $t ) => $t['icon'] . ' ' . $t['label'], $all_triggers );
@@ -69,65 +60,7 @@ $trigger_labels = array_map( fn( $t ) => $t['icon'] . ' ' . $t['label'], $all_tr
 
 <div id="anyapi-order-page" class="wrap" data-plan="<?php echo esc_attr( $plan ); ?>">
 
-  <!-- ======================================================================
-       Upgrade Modal
-  ====================================================================== -->
-  <div id="anyapi-upgrade-modal" class="upgrade-modal" role="dialog" aria-modal="true"
-       aria-labelledby="modal-title" style="display:none;">
-    <div class="upgrade-modal__backdrop"></div>
-    <div class="upgrade-modal__box">
-      <button class="upgrade-modal__close" type="button" aria-label="Close">×</button>
-      <div class="upgrade-modal__icon">🚀</div>
-      <h2 class="upgrade-modal__title" id="modal-title" data-default-title="<?php esc_attr_e( 'Available on Lite', 'anyapi' ); ?>"><?php esc_html_e( 'Available on Lite', 'anyapi' ); ?></h2>
-      <p class="upgrade-modal__body" id="modal-body"></p>
-      <div class="upgrade-modal__primary" id="modal-primary-action" hidden>
-        <a href="#" class="oi-btn oi-btn--primary oi-btn--hero" id="modal-primary-link"></a>
-      </div>
-      <div class="upgrade-modal__plans">
-        <div class="modal-plan modal-plan--current">
-          <div class="modal-plan__badge"><?php esc_html_e( 'Current', 'anyapi' ); ?></div>
-          <div class="modal-plan__name">Free</div>
-          <div class="modal-plan__price">$0</div>
-          <ul class="modal-plan__features">
-            <li class="feat--yes">1 API Key</li>
-            <li class="feat--yes">1 Email Destination</li>
-            <li class="feat--yes">3 Triggers</li>
-            <li class="feat--yes">500 API Calls/mo (throttled after limit)</li>
-            <li class="feat--yes">Real-time Log</li>
-            <li class="feat--no">JSON Filter</li>
-            <li class="feat--no">Log Search &amp; Stats</li>
-          </ul>
-        </div>
-        <div class="modal-plan modal-plan--highlight">
-          <div class="modal-plan__badge modal-plan__badge--pro">Most Popular</div>
-          <div class="modal-plan__name">Lite</div>
-          <div class="modal-plan__price">$79<span>/yr</span></div>
-          <ul class="modal-plan__features">
-            <li class="feat--yes">5 API Keys</li>
-            <li class="feat--yes">3 Email Destinations</li>
-            <li class="feat--yes">All Triggers</li>
-            <li class="feat--yes">Unlimited API Calls</li>
-            <li class="feat--yes">Full API Logs</li>
-            <li class="feat--yes">JSON Filter</li>
-            <li class="feat--yes">Log Search &amp; Stats</li>
-          </ul>
-        </div>
-        <div class="modal-plan modal-plan--plus">
-          <div class="modal-plan__name">Plus</div>
-          <div class="modal-plan__price">$149<span>/yr</span></div>
-          <ul class="modal-plan__features">
-            <li class="feat--yes">20 API Keys</li>
-            <li class="feat--yes">All Triggers</li>
-            <li class="feat--yes">JSON Filter</li>
-            <li class="feat--yes">Webhook Inbound</li>
-          </ul>
-        </div>
-      </div>
-      <a href="<?php echo esc_url( $upgrade_url ); ?>" class="upgrade-modal__cta" target="_blank" rel="noopener">
-        <?php esc_html_e( 'See Lite pricing →', 'anyapi' ); ?>
-      </a>
-    </div>
-  </div>
+  <?php require __DIR__ . '/partials/upgrade-modal.php'; ?>
 
   <!-- ======================================================================
        Integration List
@@ -143,6 +76,23 @@ $trigger_labels = array_map( fn( $t ) => $t['icon'] . ' ' . $t['label'], $all_tr
         + <?php esc_html_e( 'New Integration', 'anyapi' ); ?>
       </button>
     </div>
+  </div>
+
+  <!-- Page-level notices: paused and resumed integrations, one per type -->
+  <div id="oi-notices">
+    <?php foreach ( $paused['notices'] as $paused_notice_key => $paused_notice ) : ?>
+    <div class="oi-notice oi-notice--paused">
+      <p class="oi-notice__text"><?php echo esc_html( $paused_notice ); ?></p>
+      <?php if ( 'slack_connection' !== $paused_notice_key ) : ?>
+      <a class="oi-notice__link" href="<?php echo esc_url( $paused_copy['link_url'] ); ?>" target="_blank" rel="noopener"><?php echo esc_html( $paused_copy['link_label'] ); ?></a>
+      <?php endif; ?>
+    </div>
+    <?php endforeach; ?>
+    <?php foreach ( $paused['resumed'] as $resumed_notice ) : ?>
+    <div class="oi-notice oi-notice--resumed">
+      <p class="oi-notice__text"><?php echo esc_html( $resumed_notice ); ?></p>
+    </div>
+    <?php endforeach; ?>
   </div>
 
   <!-- Integration table (shown when list is non-empty) -->
@@ -170,6 +120,17 @@ $trigger_labels = array_map( fn( $t ) => $t['icon'] . ' ' . $t['label'], $all_tr
           $is_active      = ( ( $rec['status'] ?? 'active' ) === 'active' );
           $name_display   = $rec['name'] ?? 'Integration #' . $rec['id'];
           $is_email       = ( ( $rec['destination_type'] ?? 'url' ) === 'email' );
+          $is_sheets      = ( ( $rec['destination_type'] ?? 'url' ) === 'sheets' );
+          $is_slack       = ( ( $rec['destination_type'] ?? 'url' ) === 'slack' );
+          $slack_parts    = \Anyapi\Controller\OrderIntegrationHandler::slackWebhookParts( (string) ( $rec['slack_webhook'] ?? '' ) );
+          $slack_segs     = implode( ' / ', array_filter( array( $slack_parts['seg1'], $slack_parts['seg2'] ), 'strlen' ) );
+          $slack_channel  = 'hooks.slack.com' . ( '' !== $slack_segs ? ' · ' . $slack_segs : '' );
+          $is_paused      = in_array( (int) $rec['id'], $paused_ids, true );
+          $paused_row     = $paused_copy['type'][ $rec['destination_type'] ?? 'url' ] ?? array();
+          $paused_reason  = $paused['reasons'][ (int) $rec['id'] ] ?? null;
+          $paused_badge   = $paused_reason['badge']    ?? ( $paused_copy['badge'] ?? '' );
+          $paused_why     = $paused_reason['why_body'] ?? ( $paused_row['why_body'] ?? '' );
+          $paused_run     = $paused_reason['run_body'] ?? ( $paused_row['run_body'] ?? '' );
           $filter_mode    = $rec['filter_mode'] ?? 'basic';
           // Migrate: api_key_id may still be stored as api_key
           $key_id         = $rec['api_key_id'] ?? $rec['api_key'] ?? '';
@@ -181,11 +142,14 @@ $trigger_labels = array_map( fn( $t ) => $t['icon'] . ' ' . $t['label'], $all_tr
           }
         ?>
         <tr data-id="<?php echo esc_attr( $rec['id'] ); ?>"
-            class="oi-row <?php echo $is_active ? '' : 'is-inactive'; ?>">
+            class="oi-row <?php echo $is_active ? '' : 'is-inactive'; ?><?php echo $is_paused ? ' is-paused' : ''; ?>">
           <td class="oi-col-name">
             <strong><?php echo esc_html( $name_display ); ?></strong>
             <?php if ( ( $rec['created_via'] ?? 'manual' ) === 'template' ) : ?>
             <span class="oi-source-badge">🧩 <?php esc_html_e( 'Template', 'anyapi' ); ?></span>
+            <?php endif; ?>
+            <?php if ( $is_paused ) : ?>
+            <span class="oi-paused-badge"><?php echo esc_html( $paused_badge ); ?></span>
             <?php endif; ?>
           </td>
           <td><?php echo esc_html( $trigger_label ); ?></td>
@@ -198,6 +162,10 @@ $trigger_labels = array_map( fn( $t ) => $t['icon'] . ' ' . $t['label'], $all_tr
           </td>
           <?php if ( $is_email ) : ?>
           <td class="oi-col-url">✉️ <?php echo esc_html( $rec['email_to'] ?? '' ); ?></td>
+          <?php elseif ( $is_sheets ) : ?>
+          <td class="oi-col-url">📊 <?php if ( '' !== $sheet_url ) : ?><a href="<?php echo esc_url( $sheet_url ); ?>" target="_blank" rel="noopener noreferrer"><?php echo esc_html( $sheet_title ); ?> ↗</a><?php else : ?><?php echo esc_html( $sheet_title ); ?><?php endif; ?></td>
+          <?php elseif ( $is_slack ) : ?>
+          <td class="oi-col-url">💬 <?php esc_html_e( 'Slack channel', 'anyapi' ); ?></td>
           <?php else : ?>
           <td class="oi-col-url">
             <code title="<?php echo esc_attr( $rec['api_url'] ?? '' ); ?>">
@@ -205,7 +173,7 @@ $trigger_labels = array_map( fn( $t ) => $t['icon'] . ' ' . $t['label'], $all_tr
             </code>
           </td>
           <?php endif; ?>
-          <td><?php echo esc_html( ucfirst( $filter_mode ) ); ?></td>
+          <td><?php echo esc_html( ( $is_email || $is_sheets || $is_slack ) ? '—' : ucfirst( $filter_mode ) ); ?></td>
           <td>
             <label class="oi-toggle" title="<?php esc_attr_e( 'Toggle active', 'anyapi' ); ?>">
               <input type="checkbox" class="oi-toggle__input js-toggle-integration"
@@ -228,6 +196,16 @@ $trigger_labels = array_map( fn( $t ) => $t['icon'] . ' ' . $t['label'], $all_tr
         <tr class="oi-detail-row" id="oi-detail-<?php echo esc_attr( $rec['id'] ); ?>">
           <td class="oi-detail-cell" colspan="7">
             <div class="oi-detail-grid">
+              <?php if ( $is_paused ) : ?>
+              <div class="oi-detail-item oi-detail-full oi-detail-paused">
+                <span class="oi-detail-item__label"><?php echo esc_html( $paused_copy['why_title'] ); ?></span>
+                <span class="oi-detail-item__value"><?php echo esc_html( $paused_why ); ?></span>
+              </div>
+              <div class="oi-detail-item oi-detail-full oi-detail-paused">
+                <span class="oi-detail-item__label"><?php echo esc_html( $paused_copy['run_title'] ); ?></span>
+                <span class="oi-detail-item__value"><?php echo esc_html( $paused_run ); ?></span>
+              </div>
+              <?php endif; ?>
               <div class="oi-detail-item">
                 <span class="oi-detail-item__label"><?php esc_html_e( 'Trigger', 'anyapi' ); ?></span>
                 <span class="oi-detail-item__value"><?php echo esc_html( $trigger_label ); ?><?php echo $trigger_desc ? ' — ' . esc_html( $trigger_desc ) : ''; ?></span>
@@ -237,6 +215,10 @@ $trigger_labels = array_map( fn( $t ) => $t['icon'] . ' ' . $t['label'], $all_tr
                 <span class="oi-detail-item__value">
                   <?php if ( $is_email ) : ?>
                     ✉️ <?php esc_html_e( 'Email delivery (no HTTP method, no auth)', 'anyapi' ); ?>
+                  <?php elseif ( $is_sheets ) : ?>
+                    📊 <?php esc_html_e( 'Spreadsheet append (no HTTP method, no auth)', 'anyapi' ); ?>
+                  <?php elseif ( $is_slack ) : ?>
+                    💬 <?php esc_html_e( 'Slack webhook (POST, credential in the URL)', 'anyapi' ); ?>
                   <?php else : ?>
                     <span class="oi-method-inline"><?php echo esc_html( $rec['http_method'] ?? 'POST' ); ?></span>
                     <?php echo $key_name
@@ -247,7 +229,7 @@ $trigger_labels = array_map( fn( $t ) => $t['icon'] . ' ' . $t['label'], $all_tr
               </div>
               <div class="oi-detail-item">
                 <span class="oi-detail-item__label"><?php esc_html_e( 'Created', 'anyapi' ); ?></span>
-                <span class="oi-detail-item__value"><?php echo esc_html( $rec['created_at'] ? date_i18n( get_option( 'date_format' ) . ' ' . get_option( 'time_format' ), strtotime( $rec['created_at'] ) ) : '—' ); ?></span>
+                <span class="oi-detail-item__value"><?php echo esc_html( ! empty( $rec['created_at'] ) ? date_i18n( get_option( 'date_format' ) . ' ' . get_option( 'time_format' ), strtotime( $rec['created_at'] ) ) : '—' ); ?></span>
               </div>
               <?php if ( $is_email ) : ?>
               <div class="oi-detail-item">
@@ -258,6 +240,24 @@ $trigger_labels = array_map( fn( $t ) => $t['icon'] . ' ' . $t['label'], $all_tr
                 <span class="oi-detail-item__label"><?php esc_html_e( 'Intro', 'anyapi' ); ?></span>
                 <span class="oi-detail-item__value"><?php echo esc_html( $rec['email_preamble'] ?? '' ); ?></span>
               </div>
+              <?php elseif ( $is_sheets ) : ?>
+              <div class="oi-detail-item">
+                <span class="oi-detail-item__label"><?php esc_html_e( 'Spreadsheet', 'anyapi' ); ?></span>
+                <span class="oi-detail-item__value"><?php echo esc_html( $sheet_title ); ?> · <?php esc_html_e( 'tab', 'anyapi' ); ?> "<?php echo esc_html( $sheet_tab ); ?>"<?php if ( '' !== $sheet_url ) : ?> · <a href="<?php echo esc_url( $sheet_url ); ?>" target="_blank" rel="noopener noreferrer"><?php esc_html_e( 'Open', 'anyapi' ); ?> ↗</a><?php endif; ?></span>
+              </div>
+              <div class="oi-detail-item oi-detail-full">
+                <span class="oi-detail-item__label"><?php esc_html_e( 'Columns', 'anyapi' ); ?></span>
+                <span class="oi-detail-item__value"><?php echo esc_html( implode( ', ', $sheet_columns ) ); ?></span>
+              </div>
+              <?php elseif ( $is_slack ) : ?>
+              <div class="oi-detail-item">
+                <span class="oi-detail-item__label"><?php esc_html_e( 'Channel', 'anyapi' ); ?></span>
+                <span class="oi-detail-item__value"><?php echo esc_html( $slack_channel ); ?></span>
+              </div>
+              <div class="oi-detail-item">
+                <span class="oi-detail-item__label"><?php esc_html_e( 'Message', 'anyapi' ); ?></span>
+                <span class="oi-detail-item__value"><?php echo \Anyapi\Controller\OrderIntegrationHandler::slackIsCustom( $rec ) ? esc_html__( 'Custom message', 'anyapi' ) : esc_html__( 'Order summary card', 'anyapi' ); ?></span>
+              </div>
               <?php else : ?>
               <div class="oi-detail-item oi-detail-full">
                 <span class="oi-detail-item__label"><?php esc_html_e( 'Full endpoint', 'anyapi' ); ?></span>
@@ -266,7 +266,13 @@ $trigger_labels = array_map( fn( $t ) => $t['icon'] . ' ' . $t['label'], $all_tr
               <?php endif; ?>
               <div class="oi-detail-item oi-detail-full">
                 <span class="oi-detail-item__label"><?php esc_html_e( 'Filter content', 'anyapi' ); ?></span>
-                <?php if ( 'basic' === $filter_mode ) : ?>
+                <?php if ( $is_sheets ) : ?>
+                <span class="oi-detail-item__value"><?php esc_html_e( 'Fixed columns — the JSON filter does not apply.', 'anyapi' ); ?></span>
+                <?php elseif ( $is_email ) : ?>
+                <span class="oi-detail-item__value"><?php esc_html_e( 'The JSON filter does not apply to email — the message body is what gets sent.', 'anyapi' ); ?></span>
+                <?php elseif ( $is_slack ) : ?>
+                <span class="oi-detail-item__value"><?php esc_html_e( 'The JSON filter does not apply to Slack — the message is what gets sent.', 'anyapi' ); ?></span>
+                <?php elseif ( 'basic' === $filter_mode ) : ?>
                   <?php if ( '' !== trim( $rec['payload'] ?? '' ) ) : ?>
                   <pre><?php echo esc_html( $rec['payload'] ); ?></pre>
                   <?php else : ?>

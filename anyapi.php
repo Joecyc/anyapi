@@ -8,22 +8,23 @@
  * Plugin Name:       AnyAPI
  * Plugin URI:        https://www.anyapiplugin.com
  * Description:       No-Code WooCommerce REST API Integration. Connect Orders to any APIs with Automations, JSON Filter, API logs, and Easy Setup in Minutes.
- * Version:           2.0.6
+ * Version:           2.1.0
  * Author:            JC
  * Author URI:        https://www.anyapiplugin.com
  * License:           GPL v2 or later
  * License URI:       https://www.gnu.org/licenses/gpl-2.0.html
  * Text Domain:       anyapi
+ * Requires PHP:      8.0
  *
  */
 
-defined( 'ABSPATH' ) or exit;
+defined( 'ABSPATH' ) || exit;
 
 if ( ! function_exists( 'add_action' ) ) { exit; }
 
-define( 'ANYAPI_RELEASE_DATE', '2026-09-17' );
-define( 'ANYAPI_VERSION', '2.0.6' );
-define( 'ANYAPI_ASSETS', '2.0.38' );
+define( 'ANYAPI_RELEASE_DATE', '2026-12-18' );
+define( 'ANYAPI_VERSION', '2.1.0' );
+define( 'ANYAPI_ASSETS', '2.0.73' );
 
 if ( file_exists( dirname( __FILE__ ) . '/vendor/autoload.php' ) ) {
   require_once dirname( __FILE__ ) . '/vendor/autoload.php';
@@ -41,14 +42,14 @@ if ( ! function_exists( 'anyapi_utm_url' ) ) {
   }
 }
 
-function anyapiActivate() {
+function anyapi_activate() {
   Anyapi\Admin::activate();
 }
-register_activation_hook( __FILE__, 'anyapiActivate' );
-function anyapiDeactivate() {
+register_activation_hook( __FILE__, 'anyapi_activate' );
+function anyapi_deactivate() {
   Anyapi\Admin::deactivate();
 }
-register_deactivation_hook( __FILE__, 'anyapiDeactivate' );
+register_deactivation_hook( __FILE__, 'anyapi_deactivate' );
 
 if ( class_exists( 'Anyapi\\Admin' ) ) {
   // Must run after plugins_loaded so WooCommerce hooks are available.

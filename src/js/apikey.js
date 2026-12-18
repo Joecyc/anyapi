@@ -26,6 +26,8 @@ document.addEventListener("DOMContentLoaded", function () {
   const saveLabel = document.getElementById("ak-save-label");
   const grid = document.getElementById("ak-grid");
   const formStatus = document.getElementById("ak-form-status");
+  const limitNote = document.getElementById("ak-limit-note");
+  const isFree = cfg.plan === "starter";
 
   // Form fields
   const editIdInput = document.getElementById("ak-edit-id");
@@ -115,13 +117,29 @@ document.addEventListener("DOMContentLoaded", function () {
       label.textContent = `${count} / ${limit} keys used`;
     }
 
-    // Gate the Add button
+    // Gate the Add button: upgrade lock on the free plan, plain note on others.
     if (addBtn) {
       const hit = pct >= 100;
-      addBtn.dataset.locked = hit ? "1" : "0";
-      addBtn.classList.toggle("is-locked", hit);
-      addBtn.setAttribute("aria-disabled", hit ? "true" : "false");
+      if (isFree) {
+        lockAddButton(hit);
+      } else {
+        addBtn.dataset.limitNote = hit ? "1" : "0";
+        if (limitNote) limitNote.hidden = !hit;
+      }
     }
+  }
+
+  function lockAddButton(hit) {
+    if (!addBtn) return;
+    addBtn.dataset.locked = hit ? "1" : "0";
+    addBtn.classList.toggle("is-locked", hit);
+    addBtn.setAttribute("aria-disabled", hit ? "true" : "false");
+  }
+
+  function openUpgrade() {
+    document.dispatchEvent(
+      new CustomEvent("anyapi:upgrade", { detail: { case: "api_keys" } }),
+    );
   }
 
   // =========================================================================
@@ -227,7 +245,14 @@ document.addEventListener("DOMContentLoaded", function () {
 
   function handleAddClick() {
     if (addBtn?.dataset.locked === "1") {
-      openUpgradeModal();
+      openUpgrade();
+      return;
+    }
+    if (addBtn?.dataset.limitNote === "1") {
+      if (limitNote) {
+        limitNote.hidden = false;
+        limitNote.focus();
+      }
       return;
     }
     openForm("new");
@@ -313,6 +338,22 @@ document.addEventListener("DOMContentLoaded", function () {
         }
 
         setTimeout(closeForm, 1000);
+      } else if (data.data?.limit_reached) {
+        // Stale page: the site reached its key limit after this page loaded.
+        setFormStatus("", "error");
+        refreshUsageBar(data.data.count);
+        closeForm();
+        if (data.data.gate) {
+          lockAddButton(true);
+          openUpgrade();
+        } else {
+          if (addBtn) addBtn.dataset.limitNote = "1";
+          if (limitNote) {
+            if (data.data.message) limitNote.textContent = data.data.message;
+            limitNote.hidden = false;
+            limitNote.focus();
+          }
+        }
       } else {
         const fields = data.data?.fields || {};
         Object.entries(fields).forEach(([field, msg]) => {
@@ -543,35 +584,4 @@ document.addEventListener("DOMContentLoaded", function () {
       emptyEl.remove();
     }
   }
-
-  // =========================================================================
-  // Upgrade Modal
-  // =========================================================================
-
-  const upgradeModal = document.getElementById("anyapi-apikey-upgrade-modal");
-  const modalBody = document.getElementById("ak-modal-body");
-  const modalCloseBtn = upgradeModal?.querySelector(".upgrade-modal__close");
-  const modalBackdrop = upgradeModal?.querySelector(".upgrade-modal__backdrop");
-
-  function openUpgradeModal() {
-    if (!upgradeModal) return;
-    if (modalBody) modalBody.textContent = cfg.i18n?.key_limit_locked || "";
-
-    upgradeModal.style.display = "flex";
-    document.body.style.overflow = "hidden";
-    setTimeout(() => modalCloseBtn?.focus(), 50);
-  }
-
-  function closeUpgradeModal() {
-    if (!upgradeModal) return;
-    upgradeModal.style.display = "none";
-    document.body.style.overflow = "";
-  }
-
-  modalCloseBtn?.addEventListener("click", closeUpgradeModal);
-  modalBackdrop?.addEventListener("click", closeUpgradeModal);
-  document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && upgradeModal?.style.display === "flex")
-      closeUpgradeModal();
-  });
 });

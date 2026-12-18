@@ -13,18 +13,20 @@ Send WooCommerce order details anywhere — a REST API, a webhook, or email — 
 
 ## Overview
 
-When an order event fires in WooCommerce — a new order, a payment completion, or a status change — AnyAPI sends the order data where it needs to go — a REST API, a webhook, or an email address: ERP, CRM, fulfillment, accounting, a courier, or your own inbox. Start from a ready-made Email template, or configure a custom integration. Everything is set up through the WordPress admin UI; no PHP and no external SaaS required.
+When an order event fires in WooCommerce — a new order, a payment completion, or a status change — AnyAPI sends the order data where it needs to go — a REST API, a webhook, an email address, a Google Sheet or a Slack channel: ERP, CRM, fulfillment, accounting, a courier, or your own inbox. Start from a ready-made template (Email, Google Sheets or Slack), or configure a custom integration. Everything is set up through the WordPress admin UI; no PHP and no external SaaS required.
 
 ## Features
 
 - **Order-event triggers** — new order, payment complete, status changes (processing, completed, refunded, …)
-- **REST API & webhook delivery** — POST / PUT / PATCH, with custom HTTP headers per integration
+- **REST API & webhook delivery** — sends order data as a JSON POST request
 - **Authentication** — Basic Auth (username + password) and Bearer Token
 - **JSON Filter** — pick exactly which order fields go into the payload instead of the full 100+-field order object
 - **Real-time API Logs** — HTTP status code, request payload, response, and latency for every call; searchable by order ID, endpoint, or status
 - **Built-in WooCommerce REST API tester** — GET / POST / PUT / PATCH / DELETE on Orders, Products, and Customers
 - **Multiple stored credentials** — referenced centrally by ID
-- **Integration Templates** — start from a ready-made Email template: pick the recipient and trigger, and it runs on the next order
+- **Integration Templates** — start from a ready-made Email, Google Sheets or Slack template, and it runs from the next order
+- **Google Sheets** — connect a Google account in Settings and log each new order as a row in a spreadsheet
+- **Slack** — connect a Slack workspace and post each new order to a channel you pick, or use an incoming webhook URL
 - **Email delivery** — email full order details (line items, totals, weight, dimensions) to a fulfilment partner, warehouse, or your own inbox when an order reaches the status you choose
 - **Automatic retry** — a transient failure on the receiving end (HTTP 429/502/503/504 or a connection error) is retried once on its own, honoring Retry-After
 
@@ -77,15 +79,15 @@ Any REST API that accepts HTTP requests, including:
 
 The free version is fully functional — not a crippled demo:
 
-- 1 API Key, the three main order triggers, unlimited API calls (throttled after 500/month), a real-time API Log of your last 10 calls, and the ready-made Email template
+- 1 API Key, the three main order triggers, unlimited API calls (throttled after 500/month), a real-time API Log of your last 10 calls, and the ready-made templates: 1 email recipient, 1 spreadsheet and 1 Slack channel
 
-[**AnyAPI Lite**](https://anyapiplugin.com/pricing/) (from $79/year) adds the JSON Filter, a full searchable API Log, more order triggers, multiple email recipients, and direct email support.
+[**AnyAPI Lite**](https://anyapiplugin.com/pricing/) (from $79/year) adds the JSON Filter, a full searchable API Log, more order triggers, up to 3 spreadsheets, 3 Slack channels and 3 email recipients, a custom Slack message, and direct email support.
 
 ## Requirements
 
 - WordPress 6.2+
 - WooCommerce 6.0+
-- PHP 7.4+
+- PHP 8.0+
 
 ## Screenshots
 

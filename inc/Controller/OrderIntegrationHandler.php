@@ -67,20 +67,35 @@ class OrderIntegrationHandler {
 
     // Destination type
     $destination_type = sanitize_key( wp_unslash( $_POST['destination_type'] ?? 'url' ) );
-    if ( ! in_array( $destination_type, array( 'url', 'email' ), true ) ) {
+    if ( ! in_array( $destination_type, array( 'url', 'email', 'sheets', 'slack' ), true ) ) {
       $destination_type = 'url';
     }
     $email_to       = sanitize_email( wp_unslash( $_POST['email_to'] ?? '' ) );
     $email_subject  = sanitize_text_field( wp_unslash( $_POST['email_subject'] ?? '' ) );
     $email_preamble = sanitize_textarea_field( wp_unslash( $_POST['email_preamble'] ?? '' ) );
+    $slack_webhook  = esc_url_raw( trim( wp_unslash( $_POST['slack_webhook'] ?? '' ) ) ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- esc_url_raw() sanitizes; trim() runs first so trailing spaces are dropped, not encoded.
+    $slack_channel_id   = sanitize_text_field( wp_unslash( $_POST['slack_channel_id'] ?? '' ) );
+    $slack_channel_name = sanitize_text_field( wp_unslash( $_POST['slack_channel_name'] ?? '' ) );
+    // The workspace travels with the channel: a channel id only means something inside the workspace that issued it.
+    $slack_channel_team = '' !== $slack_channel_id
+      ? (string) ( \Anyapi\Controller\SlackConnect::status()['team_id'] ?? '' )
+      : '';
+    $slack_message = $this->sanitizeSlackMessage( wp_unslash( $_POST['slack_message'] ?? '' ) ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- sanitized by sanitizeSlackMessage(); tags kept for Slack mrkdwn.
 
     $created_via = sanitize_key( wp_unslash( $_POST['created_via'] ?? '' ) );
     $created_via = in_array( $created_via, array( 'template', 'manual' ), true ) ? $created_via : 'manual';
 
     // ── Plan data ─────────────────────────────────────────────────────────
 
-    $limits = \Anyapi\PlanHelper::currentLimits();
+    $limits = \Anyapi\PlanDefaults::limits();
     $is_new = ( $integration_id === 0 );
+
+    // An edit that leaves the webhook field blank keeps the stored one: the stored webhook is never sent back to the browser.
+    // On the channel path the blank is deliberate, so the stored webhook must not come back alongside the channel.
+    $stored_record = $is_new ? null : ( get_option( self::OPTION_KEY, array() )[ $integration_id ] ?? null );
+    if ( 'slack' === $destination_type && '' === $slack_webhook && '' === $slack_channel_id && is_array( $stored_record ) ) {
+      $slack_webhook = esc_url_raw( (string) ( $stored_record['slack_webhook'] ?? '' ) );
+    }
 
     // ── Validation ───────────────────────────────────────────────────────
 
@@ -93,7 +108,24 @@ class OrderIntegrationHandler {
       if ( '' === trim( $email_subject ) ) {
         $errors[] = __( 'Email subject is required.', 'anyapi' );
       }
-    } else {
+    } elseif ( 'slack' === $destination_type ) {
+      // Keep in step with the webhook check in validateStep (src/js/order-api.js).
+      if ( '' !== $slack_channel_id ) {
+        // Slack is the authority on channel ids, so the id is not checked against the cached list.
+        if ( '' === $slack_channel_name ) {
+          $errors[] = __( 'Choose a Slack channel.', 'anyapi' );
+        }
+        $slack_webhook = '';
+      } elseif ( '' === $slack_webhook ) {
+        $errors[] = __( 'Enter the Slack webhook URL.', 'anyapi' );
+      } elseif (
+        ! filter_var( $slack_webhook, FILTER_VALIDATE_URL )
+        || 'https' !== strtolower( (string) wp_parse_url( $slack_webhook, PHP_URL_SCHEME ) )
+        || 'hooks.slack.com' !== strtolower( (string) wp_parse_url( $slack_webhook, PHP_URL_HOST ) )
+      ) {
+        $errors[] = __( 'That is not a Slack webhook URL. It should start with https://hooks.slack.com/', 'anyapi' );
+      }
+    } elseif ( 'url' === $destination_type ) {
       if ( empty( $api_url ) ) {
         $errors[] = __( 'API URL is required.', 'anyapi' );
       } elseif ( ! filter_var( $api_url, FILTER_VALIDATE_URL ) ) {
@@ -162,29 +194,24 @@ class OrderIntegrationHandler {
       ), 403 );
     }
 
-    // ── Email destination cap gate ──────────────────────────────────
+    // ── Destination cap gate ────────────────────────────────────────
 
-    if ( 'email' === $destination_type ) {
-      $limits_email = $limits['email_destinations'] ?? PHP_INT_MAX;
-      if ( $limits_email !== PHP_INT_MAX ) {
-        $existing    = get_option( self::OPTION_KEY, array() );
-        $email_count = 0;
-        foreach ( $existing as $eid => $er ) {
-          if ( (int) $eid === $integration_id ) {
-            continue; // exclude self on edit
-          }
-          if ( ( $er['destination_type'] ?? 'url' ) === 'email' ) {
-            $email_count++;
-          }
-        }
-        if ( $email_count >= $limits_email ) {
-          wp_send_json_error( array(
-            'message'     => __( 'You already have an email integration running. Edit or remove it to send to a different recipient, or move to Lite to run several at once.', 'anyapi' ),
-            'gate'        => 'email_destinations',
-            'upgrade_url' => $limits['upgrade_url'],
-          ), 403 );
-        }
+    // An edit that keeps its destination type cannot raise the count for that type, so only creates and type changes are checked.
+    $type_unchanged = is_array( $stored_record )
+      && ( $stored_record['destination_type'] ?? 'url' ) === $destination_type;
+
+    $dest_limit = $limits[ $destination_type . '_destinations' ] ?? PHP_INT_MAX;
+    if ( ! $type_unchanged && PHP_INT_MAX !== $dest_limit && self::countByDestination( $destination_type, $integration_id ) >= $dest_limit ) {
+      // Free plan: upgrade modal; other plans: plain note.
+      if ( 'starter' === \Anyapi\PlanHelper::currentPlan() ) {
+        wp_send_json_error( array(
+          'gate'        => $destination_type . '_destinations',
+          'upgrade_url' => $limits['upgrade_url'],
+        ), 403 );
       }
+      wp_send_json_error( array(
+        'message' => self::capNote( $destination_type, (int) $dest_limit ),
+      ), 403 );
     }
 
     // ── Build & persist ───────────────────────────────────────────────────
@@ -211,7 +238,14 @@ class OrderIntegrationHandler {
       $record['email_to']            = $email_to;
       $record['email_subject']       = $email_subject;
       $record['email_preamble']      = $email_preamble;
-      $record['created_via']         = $created_via;
+      $record['slack_webhook']       = $slack_webhook;
+      $record['slack_channel_id']    = $slack_channel_id;
+      $record['slack_channel_name']  = $slack_channel_name;
+      $record['slack_channel_team']  = $slack_channel_team;
+      $record['slack_message']       = $slack_message;
+      // A stored channel error is stale once the user saves a destination.
+      unset( $record['slack_channel_error'], $record['slack_channel_error_at'] );
+      // created_via is kept: it records how the integration was created, not how it was last edited.
       $record['updated_at']          = $now;
 
     } else {
@@ -235,6 +269,11 @@ class OrderIntegrationHandler {
         'email_to'           => $email_to,
         'email_subject'      => $email_subject,
         'email_preamble'     => $email_preamble,
+        'slack_webhook'      => $slack_webhook,
+        'slack_channel_id'   => $slack_channel_id,
+        'slack_channel_name' => $slack_channel_name,
+        'slack_channel_team' => $slack_channel_team,
+        'slack_message'     => $slack_message,
         'created_via'        => $created_via,
         'status'             => 'active',
         'created_at'         => $now,
@@ -251,6 +290,7 @@ class OrderIntegrationHandler {
         : __( 'Integration updated.', 'anyapi' ),
       'integration_id' => $integration_id,
       'record'         => $this->safeRecord( $record ),
+      'paused'         => \Anyapi\Views\SheetsPaused::refresh(),
     ) );
   }
 
@@ -282,6 +322,12 @@ class OrderIntegrationHandler {
       update_option( self::OPTION_KEY, $integrations );
     }
 
+    // The stored webhook is a credential and must not reach the browser; the wizard keys its edit-mode placeholder and validation bypass off the derived segments.
+    $slack_parts          = self::slackWebhookParts( (string) ( $record['slack_webhook'] ?? '' ) );
+    $record['slack_seg1'] = $slack_parts['seg1'];
+    $record['slack_seg2'] = $slack_parts['seg2'];
+    unset( $record['slack_webhook'] );
+
     wp_send_json_success( array( 'record' => $record ) );
   }
 
@@ -310,6 +356,7 @@ class OrderIntegrationHandler {
     wp_send_json_success( array(
       'message'        => __( 'Integration deleted.', 'anyapi' ),
       'integration_id' => $id,
+      'paused'         => \Anyapi\Views\SheetsPaused::refresh(),
     ) );
   }
 
@@ -366,12 +413,28 @@ class OrderIntegrationHandler {
         : __( 'Integration deactivated.', 'anyapi' ),
       'integration_id' => $id,
       'status'         => $integrations[ $id ]['status'],
+      'paused'         => \Anyapi\Views\SheetsPaused::refresh(),
     ) );
   }
 
   // =========================================================================
   // JS data (wp_localize_script)
   // =========================================================================
+
+  // Slug => icon, label and description; the one source for the list in PHP and JS.
+  public static function triggerMap(): array {
+    return array(
+      'watch_orders'           => array( 'icon' => '🛒', 'label' => 'Watch Orders',  'desc' => 'Fires on the thank-you page after checkout' ),
+      'watch_new_orders'       => array( 'icon' => '🆕', 'label' => 'New Order',     'desc' => 'Fires when a new order is created' ),
+      'watch_pending_order'    => array( 'icon' => '⏳', 'label' => 'Pending',       'desc' => 'Order status → pending' ),
+      'watch_processing_order' => array( 'icon' => '⚙️', 'label' => 'Processing',    'desc' => 'Order status → processing' ),
+      'watch_on_hold_order'    => array( 'icon' => '🛑', 'label' => 'On Hold',       'desc' => 'Order status → on-hold' ),
+      'watch_completed_order'  => array( 'icon' => '✅', 'label' => 'Completed',     'desc' => 'Order status → completed' ),
+      'watch_cancelled_order'  => array( 'icon' => '❌', 'label' => 'Cancelled',     'desc' => 'Order status → cancelled' ),
+      'watch_refunded_order'   => array( 'icon' => '💸', 'label' => 'Refunded',      'desc' => 'Order status → refunded' ),
+      'watch_failed_order'     => array( 'icon' => '⚠️', 'label' => 'Failed',        'desc' => 'Order status → failed' ),
+    );
+  }
 
   public static function getJsData(): array {
 
@@ -409,14 +472,23 @@ class OrderIntegrationHandler {
       'usage'             => array(
         'calls_this_month'  => $used,
       ),
+      'paused'            => \Anyapi\Views\SheetsPaused::state(),
       'api_keys'          => $key_list,    // for Step 1 dropdown
-      'templatesUrl'      => admin_url( 'admin.php?page=anyapi_templates' ),
+      'list'              => array(
+        'sheet_title'     => GoogleSheets::SHEET_TITLE,
+        'tab_title'       => GoogleSheets::TAB_TITLE,
+        'columns'         => GoogleSheets::HEADERS,
+        'sheet_url'       => (string) get_option( GoogleConnect::OPT_SHEET_URL, '' ),
+        'trigger_labels'  => array_map( fn( $t ) => $t['icon'] . ' ' . $t['label'], self::triggerMap() ),
+        'trigger_descs'   => array_map( fn( $t ) => $t['desc'], self::triggerMap() ),
+      ),
       'i18n'              => array(
         'save_success'      => __( 'Integration saved successfully!', 'anyapi' ),
         'save_error'        => __( 'Failed to save. Please check your inputs.', 'anyapi' ),
         'delete_confirm'    => __( 'Delete this integration? This cannot be undone.', 'anyapi' ),
         'delete_success'    => __( 'Integration deleted.', 'anyapi' ),
         'toggle_success'    => __( 'Status updated.', 'anyapi' ),
+        'toggle_title'      => __( 'Toggle active', 'anyapi' ),
         'trigger_locked'    => __( 'Lite reacts to the orders that need your attention — cancelled, refunded, failed and on-hold.', 'anyapi' ),
         'filter_locked'     => __( 'Basic sends the full order object. Advanced and Expert let you pick or rewrite the fields — both run on Lite.', 'anyapi' ),
         'upgrade_cta'       => __( 'Upgrade Now →', 'anyapi' ),
@@ -424,9 +496,32 @@ class OrderIntegrationHandler {
         'deleting'          => __( 'Deleting…', 'anyapi' ),
         'loading'           => __( 'Loading…', 'anyapi' ),
         'no_api_key'        => __( 'No authentication (public API)', 'anyapi' ),
-        'email_dest_locked' => __( 'Starter sets up email from a ready-made template — recipient, subject and order summary come pre-filled. Building one from scratch, with tokens in the message body, runs on Lite.', 'anyapi' ),
-        'email_dest_title'  => __( 'Email starts from a template', 'anyapi' ),
-        'go_to_templates'   => __( 'Go to Templates →', 'anyapi' ),
+        'email_to_required' => __( 'Recipient email is required.', 'anyapi' ),
+        'email_to_invalid'  => __( 'Enter a valid email address.', 'anyapi' ),
+        'email_subject_required' => __( 'Subject is required.', 'anyapi' ),
+        'list_sheet_method'      => __( 'Spreadsheet append (no HTTP method, no auth)', 'anyapi' ),
+        'list_sheet_label'       => __( 'Spreadsheet', 'anyapi' ),
+        'list_columns_label'     => __( 'Columns', 'anyapi' ),
+        'list_tab'               => __( 'tab', 'anyapi' ),
+        'list_open'              => __( 'Open', 'anyapi' ),
+        'list_filter_sheets'     => __( 'Fixed columns — the JSON filter does not apply.', 'anyapi' ),
+        'slack_webhook_required' => __( 'Enter the Slack webhook URL.', 'anyapi' ),
+        'slack_webhook_invalid'  => __( 'That is not a Slack webhook URL. It should start with https://hooks.slack.com/', 'anyapi' ),
+        'list_slack_channel'     => __( 'Slack channel', 'anyapi' ),
+        'list_slack_method'      => __( 'Slack webhook (POST, credential in the URL)', 'anyapi' ),
+        'list_channel'           => __( 'Channel', 'anyapi' ),
+        'list_message'           => __( 'Message', 'anyapi' ),
+        'slack_msg_preset'       => __( 'Order summary card', 'anyapi' ),
+        'slack_msg_custom'       => __( 'Custom message', 'anyapi' ),
+        'slack_msg_sub'          => __( 'Order · Customer · Items · Total · Status', 'anyapi' ),
+        /* translators: %s: first two path segments of the webhook, e.g. "services / T0123" */
+        'slack_channel_sub'      => __( '%s · the channel this webhook posts to', 'anyapi' ),
+        'list_filter_slack'      => __( 'The JSON filter does not apply to Slack — the message is what gets sent.', 'anyapi' ),
+        'list_filter_email'      => __( 'The JSON filter does not apply to email — the message body is what gets sent.', 'anyapi' ),
+        'slack_channel_required' => __( 'Choose a Slack channel.', 'anyapi' ),
+        'slack_channels_failed'  => __( 'The channel list could not be loaded. Please try again in a minute.', 'anyapi' ),
+        'slack_channel_label'    => __( 'Channel', 'anyapi' ),
+        'slack_channels_empty'   => __( 'No channels loaded. Use the refresh button to load the list again.', 'anyapi' ),
       ),
     );
   }
@@ -463,6 +558,8 @@ class OrderIntegrationHandler {
     $r['email_to']         ??= '';
     $r['email_subject']    ??= '';
     $r['email_preamble']   ??= '';
+    $r['slack_webhook']    ??= '';
+    $r['slack_message']    ??= '';
 
     $r['created_via'] = in_array( $r['created_via'] ?? '', array( 'template', 'manual' ), true ) ? $r['created_via'] : 'manual';
 
@@ -482,16 +579,23 @@ class OrderIntegrationHandler {
       'email_to'          => $r['email_to'] ?? '',
       'email_subject'     => $r['email_subject'] ?? '',
       'email_preamble'    => $r['email_preamble'] ?? '',
+      'slack_seg1'        => self::slackWebhookParts( (string) ( $r['slack_webhook'] ?? '' ) )['seg1'],
+      'slack_seg2'        => self::slackWebhookParts( (string) ( $r['slack_webhook'] ?? '' ) )['seg2'],
+      'slack_channel_id'   => $r['slack_channel_id']   ?? '',
+      'slack_channel_name' => $r['slack_channel_name'] ?? '',
+      'slack_channel_error' => $r['slack_channel_error'] ?? '',
+      'slack_message'     => $r['slack_message'] ?? '',
+      'slack_custom'     => self::slackIsCustom( $r ),
       'trigger'     => $r['trigger'],
       'http_method' => $r['http_method'] ?? 'POST',
-      'filter_mode' => $r['filter_mode'],
+      'filter_mode' => $r['filter_mode'] ?? 'basic',
       'payload'           => $r['payload'] ?? '',
       'selected_fields'   => $r['selected_fields'] ?? array(),
       'field_order'       => $r['field_order'] ?? array(),
       'raw_json_override' => $r['raw_json_override'] ?? '',
       'created_via' => $r['created_via'] ?? 'manual',
-      'status'      => $r['status'],
-      'created_at'  => $r['created_at'],
+      'status'      => $r['status'] ?? 'active',
+      'created_at'  => $r['created_at'] ?? '',
       'updated_at'  => $r['updated_at'],
     );
   }
@@ -513,6 +617,18 @@ class OrderIntegrationHandler {
   }
 
   /**
+   * Sanitize the Slack custom message without stripping tags: mrkdwn <url|text> is legitimate here, and output escaping protects the admin screens.
+   */
+  private function sanitizeSlackMessage( $value ): string {
+    if ( ! is_string( $value ) ) {
+      return '';
+    }
+    $value = wp_check_invalid_utf8( $value );
+    $value = str_replace( array( "\r\n", "\r" ), "\n", $value );
+    return (string) preg_replace( '/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/', '', $value );
+  }
+
+  /**
    * Sanitize custom headers array.
    * Input:  [['key' => 'X-Foo', 'value' => 'bar'], ...]
    * Output: cleaned array, max 20 headers, key restricted to safe chars
@@ -531,6 +647,149 @@ class OrderIntegrationHandler {
       }
     }
     return $clean;
+  }
+
+  /**
+   * Plain cap note for a paid plan: states the plan's number and how to free a slot, never an upgrade.
+   */
+  private static function capNote( string $destination_type, int $limit ): string {
+    /* translators: appended as a separate sentence after the plan-limit note; "deactivated" matches the toggle's "Integration deactivated." */
+    $tail = __( 'Deactivated and paused integrations count too.', 'anyapi' );
+    if ( 1 === $limit ) {
+      switch ( $destination_type ) {
+        case 'email':
+          /* translators: shown when the plan allows exactly one email integration and this site already has it */
+          return __( 'Your plan includes one email integration, and this site already has it. Edit or remove it to send to a different recipient.', 'anyapi' ) . ' ' . $tail;
+        case 'sheets':
+          /* translators: shown when the plan allows exactly one spreadsheet integration and this site already has it */
+          return __( 'Your plan includes one spreadsheet integration, and this site already has it. Edit or remove it to log to a different spreadsheet.', 'anyapi' ) . ' ' . $tail;
+        case 'slack':
+          /* translators: shown when the plan allows exactly one Slack integration and this site already has it */
+          return __( 'Your plan includes one Slack integration, and this site already has it. Edit or remove it to post to a different channel.', 'anyapi' ) . ' ' . $tail;
+      }
+      return '';
+    }
+    $n = \Anyapi\Views\UpgradeModal::word( $limit );
+    switch ( $destination_type ) {
+      case 'email':
+        /* translators: %s: number of email integrations the plan includes, spelled out; only used for two or more */
+        $text = _n( 'Your plan includes %s email integrations, and this site already has that many. Edit or remove one to add another.', 'Your plan includes %s email integrations, and this site already has that many. Edit or remove one to add another.', $limit, 'anyapi' );
+        break;
+      case 'sheets':
+        /* translators: %s: number of spreadsheet integrations the plan includes, spelled out; only used for two or more */
+        $text = _n( 'Your plan includes %s spreadsheet integrations, and this site already has that many. Edit or remove one to add another.', 'Your plan includes %s spreadsheet integrations, and this site already has that many. Edit or remove one to add another.', $limit, 'anyapi' );
+        break;
+      case 'slack':
+        /* translators: %s: number of Slack integrations the plan includes, spelled out; only used for two or more */
+        $text = _n( 'Your plan includes %s Slack integrations, and this site already has that many. Edit or remove one to add another.', 'Your plan includes %s Slack integrations, and this site already has that many. Edit or remove one to add another.', $limit, 'anyapi' );
+        break;
+      default:
+        return '';
+    }
+    return sprintf( $text, $n ) . ' ' . $tail;
+  }
+
+  /**
+   * Count saved integrations of a destination type, optionally excluding one ID.
+   */
+  public static function countByDestination( string $destination_type, int $exclude_id = 0 ): int {
+    $existing = get_option( self::OPTION_KEY, array() );
+    $count    = 0;
+    foreach ( $existing as $id => $record ) {
+      if ( (int) $id === $exclude_id ) {
+        continue; // exclude self on edit
+      }
+      if ( ( $record['destination_type'] ?? 'url' ) === $destination_type ) {
+        $count++;
+      }
+    }
+    return $count;
+  }
+
+  /**
+   * Split a Slack webhook URL into host and its first two path segments; the secret remainder is dropped.
+   */
+  public static function slackWebhookParts( string $url ): array {
+    $parts = wp_parse_url( $url );
+    $segs  = array_values( array_filter( explode( '/', (string) ( $parts['path'] ?? '' ) ), 'strlen' ) );
+    return array(
+      'host' => strtolower( (string) ( $parts['host'] ?? '' ) ),
+      'seg1' => $segs[0] ?? '',
+      'seg2' => $segs[1] ?? '',
+    );
+  }
+
+  /**
+   * Whether a Slack record sends its own text: a stored message on a plan that allows writing one.
+   */
+  public static function slackIsCustom( array $r ): bool {
+    return '' !== trim( (string) ( $r['slack_message'] ?? '' ) )
+      && ! empty( \Anyapi\PlanDefaults::limits()['slack_custom_body'] );
+  }
+
+  /**
+   * Replace everything after the second path segment of a Slack webhook with /***; other URLs pass through.
+   */
+  public static function maskSlackWebhook( string $url ): string {
+    $p = self::slackWebhookParts( $url );
+    if ( 'hooks.slack.com' !== $p['host'] ) {
+      return $url;
+    }
+    return 'https://hooks.slack.com/' . implode( '/', array_filter( array( $p['seg1'], $p['seg2'] ), 'strlen' ) ) . '/***';
+  }
+
+  /**
+   * Debug-log form of a URL: Slack webhook masked, and the value of any query parameter whose name ends in
+   * token, key, secret, signature, sig, password, passwd, pass, pwd, auth or jwt replaced with [REDACTED].
+   */
+  public static function maskUrlForLog( string $url ): string {
+    return (string) preg_replace(
+      '~([?&][^=&#]*?(?:token|key|secret|signature|sig|password|passwd|pass|pwd|auth|jwt)=)[^&#]*~i',
+      '$1[REDACTED]',
+      self::maskSlackWebhook( $url )
+    );
+  }
+
+  /**
+   * Destination types that carry a plan limit (a "<type>_destinations" key); url has none.
+   */
+  public static function limitedTypes(): array {
+    $limits = \Anyapi\PlanDefaults::limits();
+    return array_values( array_filter(
+      array( 'url', 'email', 'sheets', 'slack' ),
+      fn( $type ) => array_key_exists( $type . '_destinations', $limits )
+    ) );
+  }
+
+  /**
+   * Active integrations of one destination type, split by the plan limit, in option array order.
+   *
+   * Returns array( 'running' => ids, 'over' => ids ): the first N active ones may fire
+   * (N = the type's limit); the rest are over it. Derived on every call; nothing is stored.
+   */
+  public static function destinationRoster( string $type ): array {
+    $roster = array( 'running' => array(), 'over' => array() );
+
+    $allowed = \Anyapi\PlanDefaults::limits()[ $type . '_destinations' ] ?? PHP_INT_MAX;
+    $integrations = get_option( self::OPTION_KEY, array() );
+    if ( ! is_array( $integrations ) ) {
+      return $roster;
+    }
+
+    foreach ( $integrations as $id => $record ) {
+      if ( ( $record['destination_type'] ?? 'url' ) !== $type ) {
+        continue;
+      }
+      if ( 'active' !== ( $record['status'] ?? 'active' ) ) {
+        continue; // paused by the user: frees a slot
+      }
+      if ( PHP_INT_MAX === $allowed || count( $roster['running'] ) < $allowed ) {
+        $roster['running'][] = (int) $id;
+        continue;
+      }
+      $roster['over'][] = (int) $id;
+    }
+    return $roster;
   }
 
   /**

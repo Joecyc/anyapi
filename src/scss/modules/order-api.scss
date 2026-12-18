@@ -207,6 +207,11 @@ select.widefat {
     border-color 0.2s,
     box-shadow 0.2s;
 }
+// The admin stylesheet gives a select a line-height of about 2.7, which made it 27px taller than
+// the text input beside it. The padding above already sets the height.
+select.widefat {
+  line-height: normal;
+}
 .widefat:focus,
 select.widefat:focus {
   outline: none;
@@ -284,7 +289,33 @@ select.widefat:focus {
   margin-bottom: 32px;
 }
 
-.filter-mode-btn {
+.email-mode-selector,
+.slack-mode-selector {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 12px;
+  margin-bottom: 32px;
+}
+
+.sheets-column-selector {
+  margin-bottom: 32px;
+}
+
+.anyapi-channel-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+
+  select {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+}
+
+.filter-mode-btn,
+.email-mode-btn,
+.slack-mode-btn,
+.sheets-column-btn {
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -298,42 +329,21 @@ select.widefat:focus {
   text-align: center;
 }
 
-.filter-mode-btn:hover {
+.sheets-column-btn {
+  cursor: default;
+}
+
+.filter-mode-btn:hover,
+.email-mode-btn:hover,
+.slack-mode-btn:hover {
   border-color: rgba(93, 95, 239, 0.22);
   background: rgba(93, 95, 239, 0.08);
 }
 
-.filter-mode-btn.active {
-  border-color: var(--anyapi-primary);
-  background: rgba(93, 95, 239, 0.08);
-  box-shadow: 0 0 0 3px rgba(124, 58, 237, 0.12);
-}
-
-.dest-selector {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 10px;
-}
-
-.dest-btn {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 4px;
-  padding: 14px 12px;
-  border: 2px solid var(--anyapi-border);
-  border-radius: var(--anyapi-radius);
-  background: var(--anyapi-card);
-  cursor: pointer;
-  transition: all 0.2s;
-}
-
-.dest-btn:hover {
-  border-color: rgba(93, 95, 239, 0.22);
-  background: rgba(93, 95, 239, 0.08);
-}
-
-.dest-btn.active {
+.filter-mode-btn.active,
+.email-mode-btn.active,
+.slack-mode-btn.active,
+.sheets-column-btn.active {
   border-color: var(--anyapi-primary);
   background: rgba(93, 95, 239, 0.08);
   box-shadow: 0 0 0 3px rgba(124, 58, 237, 0.12);
@@ -854,6 +864,15 @@ select.widefat:focus {
   color: var(--anyapi-primary);
 }
 
+.summary-sub {
+  font-size: 12px;
+  color: var(--anyapi-text-muted);
+}
+
+.summary-sub:empty {
+  display: none;
+}
+
 /* Save status */
 .save-status {
   padding: 12px 18px;
@@ -940,16 +959,14 @@ select.widefat:focus {
    Locked state — tiles and mode buttons
    -------------------------------------------------------------------------- */
 .action-tile.is-locked,
-.filter-mode-btn.is-locked,
-.dest-btn.is-locked {
+.filter-mode-btn.is-locked {
   opacity: 0.55;
   cursor: not-allowed;
   position: relative;
 }
 
 .action-tile.is-locked:hover,
-.filter-mode-btn.is-locked:hover,
-.dest-btn.is-locked:hover {
+.filter-mode-btn.is-locked:hover {
   transform: none;
   box-shadow: none;
   border-color: var(--anyapi-border);
@@ -1334,10 +1351,6 @@ select.widefat:focus {
   text-align: left;
 }
 
-.modal-plan--plus {
-  display: none;
-}
-
 @media (max-width: 600px) {
   .upgrade-modal__plans {
     grid-template-columns: 1fr;
@@ -1370,9 +1383,6 @@ select.widefat:focus {
   color: var(--anyapi-text-muted);
   margin-bottom: 8px;
 }
-.modal-plan__badge--pro {
-  color: var(--anyapi-primary);
-}
 
 .modal-plan__name {
   font-size: 17px;
@@ -1393,30 +1403,30 @@ select.widefat:focus {
   color: var(--anyapi-text-muted);
 }
 
-.modal-plan__features {
+.modal-plan__keys {
   list-style: none;
   margin: 0;
   padding: 0;
-  font-size: 13px;
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
+  line-height: 1.85;
 }
 
-.modal-plan__features .feat--yes {
+.modal-plan__key {
+  font-size: 13px;
+  font-weight: 700;
   color: var(--anyapi-text);
 }
-.modal-plan__features .feat--yes::before {
-  content: "✓ ";
+.modal-plan__key::before {
+  content: "✔ ";
   color: var(--anyapi-success);
-  font-weight: 700;
 }
-.modal-plan__features .feat--no {
+
+.modal-plan__rest {
+  font-size: 12px;
+  line-height: 1.5;
   color: var(--anyapi-text-muted);
-}
-.modal-plan__features .feat--no::before {
-  content: "✗ ";
-  color: var(--anyapi-danger);
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--anyapi-border);
 }
 
 /* CTA button in modal */
@@ -1516,11 +1526,65 @@ select.widefat:focus {
   opacity: 0.5;
 }
 
-.oi-col-name {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
+// Over the plan limit: solid paused background, middle cells dimmed; name, status and actions stay at full strength.
+.oi-row.is-paused td {
+  background: var(--anyapi-paused-bg);
 }
+.oi-row.is-paused td:nth-child(n + 2):nth-child(-n + 5) {
+  opacity: 0.6;
+}
+// Display state only: the switch is drawn grey, the checkbox keeps its stored state and stays clickable.
+.oi-row.is-paused .oi-toggle__track,
+.oi-row.is-paused .oi-toggle__input:checked + .oi-toggle__track {
+  background: var(--anyapi-paused-track);
+}
+
+.oi-paused-badge {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 6px;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--anyapi-paused-ink);
+  background: var(--anyapi-paused-badge-bg);
+  border-radius: 999px;
+  padding: 2px 10px;
+  width: fit-content;
+}
+
+/* Page-level notices above the integration table */
+.oi-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin: 0 0 16px;
+  padding: 12px 16px;
+  border-radius: var(--anyapi-radius-sm);
+  font-size: 14px;
+  color: var(--anyapi-text);
+}
+.oi-notice__text {
+  margin: 0;
+  flex: 1 1 320px;
+}
+.oi-notice__link {
+  font-weight: 700;
+  color: var(--anyapi-primary);
+  white-space: nowrap;
+}
+.oi-notice--paused {
+  background: var(--anyapi-paused-bg);
+  border: 1px solid var(--anyapi-paused-line);
+}
+.oi-notice--resumed {
+  background: rgba(0, 196, 140, 0.08);
+  border: 1px solid rgba(0, 196, 140, 0.25);
+}
+
+// Keep this <td> a table cell: display:flex drops it out of the row height and misaligns the divider
 .oi-col-name strong {
   display: block;
   font-weight: 700;
@@ -1533,9 +1597,10 @@ select.widefat:focus {
   margin-top: 2px;
 }
 .oi-source-badge {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   gap: 4px;
+  margin-top: 4px;
   font-size: 11px;
   font-weight: 600;
   color: var(--anyapi-primary);
@@ -1693,7 +1758,6 @@ select.widefat:focus {
 .oi-toggle__input:checked + .oi-toggle__track::after {
   transform: translateX(16px);
 }
-
 .oi-btn {
   display: inline-flex;
   align-items: center;
@@ -2046,16 +2110,14 @@ select.widefat:focus {
 
 /* locked tiles */
 .dark-mode .action-tile.is-locked,
-.dark-mode .filter-mode-btn.is-locked,
-.dark-mode .dest-btn.is-locked {
+.dark-mode .filter-mode-btn.is-locked {
   background: var(--anyapi-bg2);
   border-color: var(--anyapi-border);
   opacity: 0.55;
 }
 
 .dark-mode .action-tile.is-locked:hover,
-.dark-mode .filter-mode-btn.is-locked:hover,
-.dark-mode .dest-btn.is-locked:hover {
+.dark-mode .filter-mode-btn.is-locked:hover {
   background: var(--anyapi-bg2);
   border-color: var(--anyapi-border);
   box-shadow: none;
@@ -2076,17 +2138,25 @@ select.widefat:focus {
 }
 
 /* ── Filter mode buttons (Step 3) ────────────────────────────────────────── */
-.dark-mode .filter-mode-btn {
+.dark-mode .filter-mode-btn,
+.dark-mode .email-mode-btn,
+.dark-mode .slack-mode-btn,
+.dark-mode .sheets-column-btn {
   background: var(--anyapi-bg2);
   border-color: var(--anyapi-border);
 }
 
-.dark-mode .filter-mode-btn:hover {
+.dark-mode .filter-mode-btn:hover,
+.dark-mode .email-mode-btn:hover,
+.dark-mode .slack-mode-btn:hover {
   border-color: rgba(129, 140, 248, 0.35);
   background: rgba(129, 140, 248, 0.07);
 }
 
-.dark-mode .filter-mode-btn.active {
+.dark-mode .filter-mode-btn.active,
+.dark-mode .email-mode-btn.active,
+.dark-mode .slack-mode-btn.active,
+.dark-mode .sheets-column-btn.active {
   border-color: var(--anyapi-primary);
   background: rgba(129, 140, 248, 0.1);
   box-shadow: 0 0 0 3px rgba(129, 140, 248, 0.1);
@@ -2226,6 +2296,19 @@ select.widefat:focus {
   opacity: 0.5;
 }
 
+// Keeps the paused background above the dark-mode hover rule.
+.dark-mode .oi-row.is-paused td {
+  background: var(--anyapi-paused-bg);
+}
+
+.dark-mode .oi-notice {
+  color: var(--anyapi-text);
+}
+.dark-mode .oi-notice--resumed {
+  background: rgba(0, 212, 160, 0.08);
+  border-color: rgba(0, 212, 160, 0.25);
+}
+
 .dark-mode .oi-table code {
   background: var(--anyapi-bg2);
   color: var(--anyapi-text-muted);
@@ -2351,12 +2434,16 @@ select.widefat:focus {
   color: var(--anyapi-primary);
 }
 
-.dark-mode .modal-plan__features li {
-  color: var(--anyapi-text-muted);
+.dark-mode .modal-plan__key {
+  color: var(--anyapi-text);
+}
+.dark-mode .modal-plan__key::before {
+  color: var(--anyapi-success);
 }
 
-.dark-mode .modal-plan__features li.feat--yes {
-  color: var(--anyapi-text);
+.dark-mode .modal-plan__rest {
+  color: var(--anyapi-text-muted);
+  border-top-color: var(--anyapi-border);
 }
 
 .dark-mode .upgrade-modal__note {
@@ -2391,7 +2478,10 @@ select.widefat:focus {
 .dark-mode .oi-table,
 .dark-mode .upgrade-modal__box,
 .dark-mode .action-tile,
-.dark-mode .filter-mode-btn {
+.dark-mode .filter-mode-btn,
+.dark-mode .email-mode-btn,
+.dark-mode .slack-mode-btn,
+.dark-mode .sheets-column-btn {
   transition:
     background 0.4s,
     border-color 0.4s,

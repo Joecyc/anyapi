@@ -782,9 +782,98 @@
   box-shadow: none;
 }
 
+.st-btn--secondary {
+  background: transparent;
+  color: var(--anyapi-primary);
+  box-shadow: inset 0 0 0 1px var(--anyapi-primary);
+}
+.st-btn--secondary:hover {
+  background: var(--anyapi-primary-glow);
+  color: var(--anyapi-primary-hover);
+  box-shadow: inset 0 0 0 1px var(--anyapi-primary-hover);
+}
+
 .st-btn--sm {
   padding: 6px 14px;
   font-size: 12px;
+}
+
+/* Connection card notice. The google-notice names stay listed so markup from an older build, or outside this repo, keeps its styling. */
+.anyapi-connect-notice,
+.anyapi-google-notice {
+  padding: 10px;
+  border: 1px solid var(--anyapi-paused-line);
+  border-left: 3px solid var(--anyapi-border);
+  border-radius: var(--anyapi-radius-sm);
+  background: var(--anyapi-paused-bg);
+}
+.anyapi-connect-notice--success,
+.anyapi-google-notice--success {
+  border-left-color: var(--anyapi-success);
+}
+.anyapi-connect-notice--error,
+.anyapi-google-notice--error {
+  border-left-color: var(--anyapi-danger);
+}
+.anyapi-connect-notice strong,
+.anyapi-google-notice strong {
+  color: var(--anyapi-text);
+  display: block;
+}
+.dark-mode .anyapi-connect-notice,
+.dark-mode .anyapi-google-notice {
+  color: var(--anyapi-text);
+}
+.anyapi-google-state--error {
+  color: var(--anyapi-danger);
+}
+.anyapi-google-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--anyapi-text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+.anyapi-google-account {
+  color: var(--anyapi-text);
+}
+
+/* Google connection: collapsible earlier spreadsheets */
+.anyapi-google-prev {
+  margin: 0;
+  padding: 10px;
+  border: 1px solid var(--anyapi-border);
+  border-radius: var(--anyapi-radius-sm);
+  summary {
+    cursor: pointer;
+    font-size: 12px;
+    font-weight: 400;
+    color: var(--anyapi-text-muted);
+  }
+  > .anyapi-google-prev__meta {
+    border-top: 1px solid var(--anyapi-border);
+    margin-top: 8px;
+    padding-top: 8px;
+  }
+}
+.anyapi-google-prev__list {
+  margin: 8px 0 0;
+  padding-left: 18px;
+  li {
+    margin-bottom: 8px;
+  }
+}
+.anyapi-google-prev__meta {
+  font-size: 12px;
+  color: var(--anyapi-text-muted);
+}
+// Keeps a connection card's buttons at their natural width; the id selector stays so older markup keeps its styling.
+.anyapi-connect-card .st-btn,
+#anyapi-google-connection .st-btn {
+  align-self: flex-start;
+}
+#anyapi-google-connection a:not(.st-btn)::after {
+  content: " ↗";
 }
 
 /* --------------------------------------------------------------------------

@@ -83,7 +83,9 @@ class Admin {
       add_menu_page( $p['page_title'], $p['menu_title'], $p['capability'], $p['menu_slug'], $p['callback'], $p['icon_url'], $p['position'] );
     }
     foreach ( $this->admin_subpages as $p ) {
-      add_submenu_page( $p['parent_slug'], $p['page_title'], $p['menu_title'], $p['capability'], $p['menu_slug'], $p['callback'] );
+      // Resolve deferred titles here; translation must not run before init.
+      $title = isset( $p['menu_title_cb'] ) ? call_user_func( $p['menu_title_cb'] ) : $p['menu_title'];
+      add_submenu_page( $p['parent_slug'], $p['page_title'], $title, $p['capability'], $p['menu_slug'], $p['callback'] );
     }
   }
 
@@ -230,6 +232,7 @@ class Admin {
     wp_localize_script( 'restapi',         'anyapiRestTool', Controller\RestApiHandler::getJsData() );
     wp_localize_script( 'anyapi-templates', 'anyapiTemplates', \Anyapi\Views\Templates::context() );
     wp_localize_script( 'anyapi-order',     'anyapiTplPresets', \Anyapi\Views\Templates::getPresetsForJs() );
+    wp_localize_script( 'anyapi-order',     'anyapiUpgrade',    \Anyapi\Views\UpgradeModal::context() );
 
     wp_localize_script( 'settings', 'anyapiSettings', array(
       'ajax_url' => admin_url( 'admin-ajax.php' ),
@@ -271,7 +274,7 @@ class Admin {
 
   }
 
-  // Applies the saved theme before first paint, avoiding a light-to-dark flash on load.
+  // Applies the saved theme and setup-guide state before first paint, avoiding a flash on load.
   public function printDarkModeInline(): void {
     ?>
     <script>
@@ -279,6 +282,11 @@ class Admin {
       try {
         if ( window.localStorage.getItem( 'anyapi-theme' ) === 'dark' ) {
           document.documentElement.classList.add( 'dark-mode' );
+        }
+      } catch ( e ) {}
+      try {
+        if ( window.localStorage.getItem( 'anyapi-onboarding-collapsed' ) === '1' ) {
+          document.documentElement.classList.add( 'anyapi-onboarding-collapsed' );
         }
       } catch ( e ) {}
     })();
@@ -325,7 +333,6 @@ class Admin {
       'todaycall' => $wpdb->get_var( $wpdb->prepare( 'SELECT COUNT(*) FROM %i WHERE DATE(timestamp) = CURDATE()', $table ) ),
       'rate'      => $wpdb->get_var( $wpdb->prepare( 'SELECT COUNT(*) FROM %i WHERE DATE(timestamp) = CURDATE() AND http_code >= %d AND http_code < %d', $table, 200, 300 ) ),
       'latency'   => $wpdb->get_var( $wpdb->prepare( 'SELECT AVG(latency) FROM %i WHERE DATE(timestamp) = CURDATE() AND latency IS NOT NULL', $table ) ),
-      'endpoints' => $wpdb->get_var( $wpdb->prepare( 'SELECT COUNT(DISTINCT api_url) FROM %i', $table ) ),
       'ytdcall'   => $wpdb->get_var( $wpdb->prepare( 'SELECT COUNT(*) FROM %i WHERE DATE(timestamp) = CURDATE() - INTERVAL 1 DAY', $table ) ),
       // Success-based keys to gate review banner on recent healthy usage
       'recent_success'     => $wpdb->get_var( $wpdb->prepare( 'SELECT COUNT(*) FROM %i WHERE timestamp >= DATE_SUB(NOW(), INTERVAL 7 DAY) AND http_code >= %d AND http_code < %d', $table, 200, 300 ) ),
@@ -372,7 +379,7 @@ class Admin {
       return array();
     }
     return $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-      $wpdb->prepare( 'SELECT id, order_id, http_code, status, `trigger`, method, api_url, response, latency, timestamp FROM %i ORDER BY timestamp DESC LIMIT %d', $table, $limit ),
+      $wpdb->prepare( 'SELECT id, order_id, http_code, status, `trigger`, method, api_url, response, latency, timestamp FROM %i ORDER BY timestamp DESC, id DESC LIMIT %d', $table, $limit ),
       ARRAY_A
     ) ?: array();
   }
@@ -423,12 +430,32 @@ class Admin {
   }
 
   /**
-   * Returns error code distribution for all-time (or last N days).
+   * Returns the response code distribution, all-time or over the most recent rows.
    * Used by Dashboard chartCard() donut SVG.
    *
+   * @param  int|null $limit  Most recent rows to count; null counts every row.
    * @return array{ '2xx': int, '4xx': int, '5xx': int, 'other': int, 'total': int }
    */
-  public static function getErrorDistribution(): array {
+  public static function getErrorDistribution( ?int $limit = null ): array {
+    // Counts the rows the log table lists, so the two always cover the same calls.
+    if ( null !== $limit ) {
+      $dist = array( '2xx' => 0, '4xx' => 0, '5xx' => 0, 'other' => 0, 'total' => 0 );
+      foreach ( self::getRecentLogs( $limit ) as $log ) {
+        $code = (int) $log['http_code'];
+        if ( $code >= 200 && $code < 300 ) {
+          ++$dist['2xx'];
+        } elseif ( $code >= 400 && $code < 500 ) {
+          ++$dist['4xx'];
+        } elseif ( $code >= 500 ) {
+          ++$dist['5xx'];
+        } else {
+          ++$dist['other'];
+        }
+        ++$dist['total'];
+      }
+      return $dist;
+    }
+
     global $wpdb;
     $table = $wpdb->prefix . 'anyapi_log_anyapi';
 
@@ -575,6 +602,8 @@ class Admin {
       Controller\RestApiHandler::class,
       Controller\OrderIntegrations::class,
       Controller\OrderIntegrationHandler::class,
+      Controller\GoogleConnect::class,
+      Controller\SlackConnect::class,
     );
   }
 

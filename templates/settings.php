@@ -78,6 +78,13 @@ $features = array(
     'note'   => __( 'Starter: 1 · Lite+: 3', 'anyapi' ),
   ),
   array(
+    'icon'   => '📊',
+    'label'  => __( 'Spreadsheet Log', 'anyapi' ),
+    'desc'   => __( 'Write each order to a Google Sheet', 'anyapi' ),
+    'plans'  => array( 'starter', 'lite', 'plus', 'agency' ),
+    'note'   => __( 'Starter: 1 · Lite+: 3', 'anyapi' ),
+  ),
+  array(
     'icon'   => '⚡',
     'label'  => __( 'Monthly API Calls', 'anyapi' ),
     'desc'   => __( 'Number of outgoing API calls per month', 'anyapi' ),
@@ -131,7 +138,7 @@ $features = array(
     'label'  => __( 'Integration Templates', 'anyapi' ),
     'desc'   => __( 'One-click prefilled integrations for popular services', 'anyapi' ),
     'plans'  => array( 'starter', 'lite', 'plus', 'agency' ),
-    'note'   => __( 'Starter: 1 (Email)', 'anyapi' ),
+    'note'   => '',
   ),
   // not yet built — hidden until webhook inbound ships
   // array(
@@ -517,6 +524,12 @@ $features = array(
         </div>
       </div><!-- /.st-card general-settings -->
 
+      <!-- ── Google connection ──────────────────────────────────────────── -->
+      <?php \Anyapi\Controller\GoogleConnect::renderCard(); ?>
+
+      <!-- ── Slack connection ───────────────────────────────────────────── -->
+      <?php \Anyapi\Controller\SlackConnect::renderCard(); ?>
+
       <!-- ── Quick nav ─────────────────────────────────────────────────── -->
       <div class="st-card st-quick-nav">
         <div class="st-card__header">
@@ -531,10 +544,10 @@ $features = array(
             array( 'icon' => '🧪', 'label' => __( 'REST API Tester', 'anyapi' ),    'url' => admin_url( 'admin.php?page=anyapi_restapi' ) ),
             array( 'icon' => '📋', 'label' => __( 'API Logs', 'anyapi' ),           'url' => admin_url( 'admin.php?page=anyapi_apilog' ) ),
           );
-          foreach ( $nav_links as $link ) : ?>
-          <a href="<?php echo esc_url( $link['url'] ); ?>" class="st-nav-link">
-            <span class="st-nav-link__icon"><?php echo esc_html( $link['icon'] ); ?></span>
-            <span class="st-nav-link__label"><?php echo esc_html( $link['label'] ); ?></span>
+          foreach ( $nav_links as $nav_link ) : ?>
+          <a href="<?php echo esc_url( $nav_link['url'] ); ?>" class="st-nav-link">
+            <span class="st-nav-link__icon"><?php echo esc_html( $nav_link['icon'] ); ?></span>
+            <span class="st-nav-link__label"><?php echo esc_html( $nav_link['label'] ); ?></span>
             <span class="st-nav-link__arrow">→</span>
           </a>
           <?php endforeach; ?>

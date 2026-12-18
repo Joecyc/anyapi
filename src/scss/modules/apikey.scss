@@ -52,6 +52,35 @@
 }
 
 /* --------------------------------------------------------------------------
+   Plan limit note (paid plans)
+   -------------------------------------------------------------------------- */
+.ak-limit-note {
+  margin: -16px 0 28px;
+  padding: 10px 14px;
+  font-size: 13px;
+  color: var(--anyapi-text);
+  background: var(--anyapi-card);
+  border: 1px solid var(--anyapi-border);
+  border-left: 3px solid var(--anyapi-primary);
+  border-radius: var(--anyapi-radius-sm);
+}
+
+.ak-limit-note[hidden] {
+  display: none;
+}
+
+.ak-limit-note:focus {
+  outline: 2px solid var(--anyapi-primary);
+  outline-offset: 2px;
+}
+
+.dark-mode .ak-limit-note {
+  background: var(--anyapi-bg2);
+  border-color: var(--anyapi-border);
+  border-left-color: var(--anyapi-primary);
+}
+
+/* --------------------------------------------------------------------------
    Quota bar
    -------------------------------------------------------------------------- */
 .ak-quota {

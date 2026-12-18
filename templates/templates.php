@@ -11,25 +11,12 @@ if ( ! defined( 'ABSPATH' ) ) exit;
 $ctx       = \Anyapi\Views\Templates::context();
 $plan      = \Anyapi\PlanHelper::currentPlan();
 $templates = $ctx['templates'];
-$unlocked_count = count( array_filter( $templates, fn( $t ) => empty( $t['locked'] ) ) );
-$total_count    = count( $templates );
+$usage     = $ctx['usage'];
 ?>
 
 <div id="anyapi-templates-page" class="wrap">
 
-	<!-- ======================================================================
-	     Upgrade Modal (reused markup — styled by style.css)
-	====================================================================== -->
-	<div id="anyapi-upgrade-modal" class="upgrade-modal" role="dialog" aria-modal="true"
-	     aria-labelledby="modal-title" style="display:none;">
-		<div class="upgrade-modal__backdrop"></div>
-		<div class="upgrade-modal__box">
-			<button class="upgrade-modal__close" type="button" aria-label="Close">×</button>
-			<div class="upgrade-modal__icon">🚀</div>
-			<h2 class="upgrade-modal__title" id="modal-title"><?php esc_html_e( 'Coming soon', 'anyapi' ); ?></h2>
-			<p class="upgrade-modal__body" id="modal-body"></p>
-		</div>
-	</div>
+	<?php require __DIR__ . '/partials/upgrade-modal.php'; ?>
 
 	<!-- ======================================================================
 	     Page Header
@@ -42,15 +29,10 @@ $total_count    = count( $templates );
 		<div class="tpl-tier-note">
 			<?php
 			printf(
-				/* translators: %1$s: plan label, %2$d: unlocked template count, %3$d: total template count */
-				esc_html__( 'Current plan: %1$s — %2$d of %3$d templates available.', 'anyapi' ),
-				'<strong>' . esc_html( ucfirst( $plan ) ) . '</strong>',
-				(int) $unlocked_count,
-				(int) $total_count
+				/* translators: %s: plan label */
+				esc_html__( 'Current plan: %s. All templates included.', 'anyapi' ),
+				'<strong>' . esc_html( ucfirst( $plan ) ) . '</strong>'
 			);
-			if ( $unlocked_count < $total_count ) {
-				echo ' ' . esc_html__( 'The rest are coming soon.', 'anyapi' );
-			}
 			?>
 		</div>
 	</div>
@@ -71,7 +53,10 @@ $total_count    = count( $templates );
 			<div class="tpl-icon"><?php echo esc_html( $t['icon'] ); ?></div>
 			<div class="tpl-badges">
 				<?php if ( empty( $t['locked'] ) ) : ?>
-				<span class="tpl-badge tpl-badge--starter">✓ <?php esc_html_e( 'Starter', 'anyapi' ); ?></span>
+				<span class="tpl-badge tpl-badge--starter">✓ <?php esc_html_e( 'Included', 'anyapi' ); ?></span>
+				<?php if ( ! empty( $usage[ $t['id'] ]['text'] ) ) : ?>
+				<span class="tpl-badge tpl-badge--quiet<?php echo ! empty( $usage[ $t['id'] ]['over'] ) ? ' tpl-badge--over' : ''; ?>"><?php echo esc_html( $usage[ $t['id'] ]['text'] ); ?></span>
+				<?php endif; ?>
 				<?php else : ?>
 				<span class="tpl-badge tpl-badge--lite"><?php esc_html_e( 'Soon', 'anyapi' ); ?></span>
 				<?php endif; ?>

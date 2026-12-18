@@ -29,13 +29,100 @@
 }
 
 .aop-icon {
-  font-size: 26px;
-  line-height: 1;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: var(--anyapi-primary-glow);
+  color: var(--anyapi-primary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
   flex-shrink: 0;
 }
 
 .aop-heading {
   min-width: 0;
+  flex: 1;
+}
+
+.aop-icon--sm {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+
+  svg {
+    width: 16px;
+    height: 16px;
+  }
+}
+
+// Collapsed bar: hidden until html.anyapi-onboarding-collapsed (set before paint).
+.anyapi-onboarding-bar {
+  display: none;
+  align-items: center;
+  gap: 12px;
+  padding: 4px 8px 4px 20px;
+  margin-bottom: 24px;
+  background: linear-gradient(
+    135deg,
+    rgba(93, 95, 239, 0.08),
+    rgba(124, 58, 237, 0.08)
+  );
+  border: 1px solid rgba(93, 95, 239, 0.18);
+  border-radius: var(--anyapi-radius);
+}
+
+.dark-mode .anyapi-onboarding-bar {
+  background: linear-gradient(
+    135deg,
+    rgba(129, 140, 248, 0.1),
+    rgba(167, 139, 250, 0.1)
+  );
+  border-color: rgba(129, 140, 248, 0.22);
+}
+
+.aop-bar-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--anyapi-text);
+}
+
+.aop-toggle {
+  box-sizing: border-box;
+  min-height: 44px;
+  padding: 0 12px;
+  background: none;
+  border: 0;
+  border-radius: 8px;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.aop-bar-title + .aop-toggle {
+  margin-left: auto;
+}
+
+.aop-toggle--hide {
+  color: var(--anyapi-text-subtle);
+}
+
+.aop-toggle--show {
+  color: var(--anyapi-primary-hover);
+}
+
+.dark-mode .aop-toggle--show {
+  color: var(--anyapi-primary);
+}
+
+html.anyapi-onboarding-collapsed {
+  .anyapi-onboarding-panel {
+    display: none;
+  }
+  .anyapi-onboarding-bar {
+    display: flex;
+  }
 }
 
 .aop-title {
@@ -49,15 +136,70 @@
 .aop-subcopy {
   margin: 0;
   font-size: 13px;
-  color: var(--anyapi-text-muted);
+  color: var(--anyapi-text-subtle);
   line-height: 1.5;
+}
+
+.aop-dests {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 20px;
+}
+
+@media (max-width: 900px) {
+  .aop-dests {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 600px) {
+  .aop-dests {
+    grid-template-columns: 1fr;
+  }
+}
+
+.aop-dest {
+  background: var(--anyapi-card);
+  border: 1px solid var(--anyapi-border);
+  border-radius: 10px;
+  padding: 12px 14px;
+}
+
+.aop-dest-icon {
+  display: block;
+  color: var(--anyapi-primary);
+  margin-bottom: 6px;
+}
+
+.aop-dest-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--anyapi-text);
+  margin-bottom: 2px;
+}
+
+.aop-dest-note {
+  font-size: 12px;
+  color: var(--anyapi-text-subtle);
+  line-height: 1.4;
+}
+
+.aop-dest-note--action {
+  color: #92400e;
+}
+
+.dark-mode .aop-dest-note--action {
+  color: #fbbf24;
 }
 
 .aop-steps {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
   gap: 16px;
-  margin-bottom: 22px;
+  list-style: none;
+  margin: 0 0 22px;
+  padding: 0;
 }
 
 @media (max-width: 640px) {
@@ -70,6 +212,7 @@
   display: flex;
   align-items: flex-start;
   gap: 10px;
+  margin: 0;
 }
 
 .aop-step-badge {
@@ -99,8 +242,15 @@
 
 .aop-step-desc {
   font-size: 12px;
-  color: var(--anyapi-text-muted);
+  color: var(--anyapi-text-subtle);
   line-height: 1.4;
+}
+
+.aop-step-link {
+  display: inline-block;
+  margin-top: 4px;
+  font-size: 12px;
+  font-weight: 600;
 }
 
 .aop-actions {
@@ -114,6 +264,8 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  box-sizing: border-box;
+  min-height: 44px;
   padding: 10px 18px;
   background: var(--anyapi-primary);
   color: #fff;
@@ -133,10 +285,100 @@
   }
 }
 
+// Dark mode keeps the light primary: white on #818cf8 is 2.98:1, on #5d5fef 4.83:1 (DB-13).
+.dark-mode .aop-btn-primary {
+  background: #5d5fef;
+}
+
+// Same cause: white on #818cf8 is 2.98:1; on #5d5fef 4.83:1, on hover #4c4ddc 6.17:1.
+html.dark-mode .al-upgrade-btn,
+html.dark-mode .btn-upgrade-sm,
+html.dark-mode .btn-inline-upgrade,
+html.dark-mode .btn-nudge-upgrade,
+html.dark-mode .ak-btn--primary,
+html.dark-mode .button-primary.button-hero,
+html.dark-mode .license-actions .button-primary,
+html.dark-mode .license-actions .anyapi-btn--primary,
+html.dark-mode .tpl-seg__btn.active,
+html.dark-mode .al-page-num.is-current,
+html.dark-mode .al-page-number.active,
+html.dark-mode .tablenav-pages span.current-page,
+html.dark-mode .step-item.active .step-number,
+html.dark-mode .aop-step-badge,
+html.dark-mode .badge {
+  background: #5d5fef;
+}
+
+html.dark-mode .al-upgrade-btn:hover,
+html.dark-mode .al-upgrade-btn:focus,
+html.dark-mode .btn-upgrade-sm:hover,
+html.dark-mode .btn-upgrade-sm:focus,
+html.dark-mode .btn-inline-upgrade:hover,
+html.dark-mode .btn-inline-upgrade:focus,
+html.dark-mode .btn-nudge-upgrade:hover,
+html.dark-mode .btn-nudge-upgrade:focus,
+html.dark-mode .ak-btn--primary:hover:not(:disabled):not(.is-disabled),
+html.dark-mode .ak-btn--primary:focus:not(:disabled):not(.is-disabled),
+html.dark-mode .button-primary.button-hero:hover,
+html.dark-mode .button-primary.button-hero:focus,
+html.dark-mode .license-actions .button-primary:hover,
+html.dark-mode .license-actions .button-primary:focus,
+html.dark-mode .license-actions .anyapi-btn--primary:hover,
+html.dark-mode .license-actions .anyapi-btn--primary:focus {
+  background: #4c4ddc;
+  color: #fff;
+}
+
+html.dark-mode .ak-btn--primary {
+  border-color: #5d5fef;
+}
+
+// The version bar button is set with !important.
+html.dark-mode .avb-actions .button-primary {
+  background: #5d5fef !important;
+}
+html.dark-mode .avb-actions .button-primary:hover,
+html.dark-mode .avb-actions .button-primary:focus {
+  background: #4c4ddc !important;
+}
+
+// Text link with no colour of its own: WP #2271b1 on #161827 is 3.40:1, --anyapi-link 5.90:1.
+html.dark-mode .al-btn--primary,
+html.dark-mode .al-btn--primary:hover,
+html.dark-mode .al-btn--primary:focus {
+  color: var(--anyapi-link);
+}
+
+// Gradient buttons: white is 4.83:1 to 5.38:1 at rest, 6.17:1 to 6.98:1 on hover and focus.
+html.dark-mode .st-upgrade-btn,
+html.dark-mode .st-btn--primary,
+html.dark-mode .st-plan-badge,
+html.dark-mode .upgrade-modal__cta,
+html.dark-mode .oi-btn--primary,
+html.dark-mode .rt-send-btn,
+html.dark-mode .al-upgrade-cta {
+  background: linear-gradient(135deg, #5d5fef, #9333ea);
+}
+
+html.dark-mode .st-upgrade-btn:hover,
+html.dark-mode .st-upgrade-btn:focus,
+html.dark-mode .st-btn--primary:hover:not(:disabled),
+html.dark-mode .st-btn--primary:focus:not(:disabled),
+html.dark-mode .upgrade-modal__cta:hover,
+html.dark-mode .upgrade-modal__cta:focus,
+html.dark-mode .oi-btn--primary:hover,
+html.dark-mode .oi-btn--primary:focus,
+html.dark-mode .rt-send-btn:hover:not(:disabled),
+html.dark-mode .rt-send-btn:focus:not(:disabled),
+html.dark-mode .al-upgrade-cta:hover,
+html.dark-mode .al-upgrade-cta:focus {
+  background: linear-gradient(135deg, #4c4ddc, #7e22ce);
+  color: #fff;
+}
+
 .aop-btn-secondary {
   font-size: 13px;
   font-weight: 600;
-  color: var(--anyapi-primary);
   text-decoration: none;
 
   &:hover {
@@ -144,10 +386,31 @@
   }
 }
 
+// Scoped under the panel to outrank the WordPress admin link states.
+.anyapi-onboarding-panel .aop-btn-secondary,
+.anyapi-onboarding-panel .aop-step-link {
+  &,
+  &:hover,
+  &:focus,
+  &:active {
+    color: var(--anyapi-primary-hover);
+  }
+}
+
+.dark-mode .anyapi-onboarding-panel .aop-btn-secondary,
+.dark-mode .anyapi-onboarding-panel .aop-step-link {
+  &,
+  &:hover,
+  &:focus,
+  &:active {
+    color: var(--anyapi-primary);
+  }
+}
+
 .aop-btn-tertiary {
   margin-left: auto;
   font-size: 12.5px;
-  color: var(--anyapi-text-muted);
+  color: var(--anyapi-text-subtle);
   text-decoration: none;
 
   &:hover {

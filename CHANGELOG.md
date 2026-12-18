@@ -6,9 +6,95 @@ All notable changes to this plugin will be documented in this file.
 
 ## [Unreleased]
 
+---
+
+## [2.1.0] (2026-12-18)
+
 ### Added
+- Orders can now be logged to a connected Google spreadsheet from the Templates page.
+- Email messages now have a ready-made Preset and a write-it-yourself Custom mode on Lite; Starter keeps the ready-made message and sees what Lite adds.
+- Google connection layer for Starter: connect and disconnect a Google account through AnyAPI remote, with the connection credentials stored on the site.
+- Slack connection for Starter: connect a Slack workspace from the settings page and disconnect it again, with the workspace name shown on the card. Disconnecting revokes the token with Slack and removes it from the site either way.
+- Slack default channel: after connecting, pick a default channel from your workspace's public channels on the settings card, change it later, and refresh the list when you create a new channel. The list is kept for 12 hours, and a failed refresh leaves your connection untouched.
+- The Slack channel list is now loaded as soon as you return from authorizing, so the default channel picker is already filled the first time you see it.
+- Disconnecting Slack now also forgets the default channel and the cached channel list, so connecting a different workspace later never inherits a channel from the old one.
+- Slack integrations can now pick a channel from a connected workspace instead of pasting a webhook URL. Pasting a webhook stays available for workspaces where app installs are blocked.
+- Slack destination for order integrations: send each order's summary to a Slack incoming webhook (https only), set up from the Slack template.
+- A Slack channel post that never reaches Slack (timeout, DNS or connection failure) is now retried once, as webhook posts already were.
+- Slack refusals are now acted on: a revoked token clears the local connection, a channel that no longer exists is recorded on that integration, and any other error takes the single retry.
+- A Slack integration stopped by a lost connection or a missing channel now shows a badge and the reason in the Order Integrations list.
+- Channels saved under a workspace this site has left are dropped when a different workspace is connected, instead of failing as if they had been archived.
+- Deleting the plugin now revokes the Slack token with Slack and removes it from the site.
+- Spreadsheet and email integrations above the plan's limit, for example after a downgrade, are paused instead of fired, and the list shows them as paused and names the one that keeps running.
+- Templates page: every template card is labelled Included and shows a usage chip against the plan's limit, with an over-limit state.
+- Google connection card: links to up to five earlier spreadsheets are kept, each with the account that owns it; each spreadsheet is named with the moment it was created; a sign-in hint appears when a link may belong to another Google account.
+- A spreadsheet that is unreachable or whose access was removed now stays flagged on the card until it is resolved, with the right fix for each: start a new spreadsheet, or reconnect.
 ### Changed
+- AnyAPI now requires PHP 8.0 or later.
+- One upgrade window now serves the API key, trigger, JSON filter, email and spreadsheet limits, with every number read from the plan table.
+- The Slack connection card's buttons now keep their natural width like the Google card's, because both cards share one class for that rule; the Google card is unchanged.
+- The notice on the Google and Slack connection cards now uses one neutral class name, so neither card depends on a class named for the other. The old class names still carry the same styling.
+- Spreadsheet integrations now show the spreadsheet they write to, with its tab and columns, in the list instead of an empty endpoint; the filter column reads "—" for email and spreadsheets.
+- Email placeholder help no longer claims other placeholders are not replaced, which was wrong on Lite.
+- Spreadsheet integrations are now capped at save time by plan (1 on Starter), sharing one cap path with email integrations.
+- On the free plan, the upgrade window for the email, spreadsheet and Slack limits now uses the same wording and numbers as the plan comparison.
+- On Lite, reaching the email, spreadsheet or Slack integration limit now shows a short note in the wizard with your plan's number instead of an upgrade prompt.
+- On Lite, reaching the API key limit now shows a short note with your plan's number on the API Keys page and in the wizard, instead of an upgrade prompt; Starter still opens the upgrade window on the API Keys page.
+- The spreadsheet wizard now shows the Standard column set as full-width information instead of a half-width button that looked clickable.
+- Orders written to a spreadsheet now record which spreadsheet and when, not just a row number.
+- The destination is now decided by how an integration is started: New Integration is always URL / API, and a template brings its own destination, instead of a separate Destination Type choice in the wizard.
+- Settings page: the Google connection date is shown in the site timezone and date/time format instead of raw UTC.
+- Settings page: Disconnect uses a new reusable outlined button variant, and the Google notice shows distinct success and error states.
+- Features list: added the Spreadsheet Log row and removed the stale template-count note from Integration Templates.
+- Token exchange debug log: success records url, status and cache seconds (never the body); failure records url, status and the first 500 chars of the body, or the WP_Error code and message.
+- Spreadsheet create debug log: success records url, status and the first 500 chars of the response.
+- Spreadsheet create failure log row: http_code, api_url and payload now describe the create call instead of the append call; response body truncation raised from 300 to 500 chars.
+- Spreadsheet append log row: api_url now includes the valueInputOption and insertDataOption query args that were actually sent.
+- Spreadsheet destination debug log: the first-attempt Cron retry now writes the same 'Transient failure — scheduling retry' line as the HTTP path, with http_code and status so 429, 503 and sheet_busy can be told apart.
+- With a version of AnyAPI Lite older than 2.0.6, the spreadsheet and Slack limits and the write-your-own-message option use the free plan's values (one spreadsheet, one Slack channel, the ready-made email and Slack messages) until Lite is updated. Email integration limits work as before.
+- Debug Mode no longer writes the values of credential-style query parameters (names ending in token, key, secret, signature, sig, password, passwd, pass, pwd, auth or jwt) in destination and redirect URLs to the debug log; they appear as [REDACTED]. Query parameters are not masked in the API Log.
+- Corrected the readme: the 2.0.0 changelog no longer lists "Custom HTTP headers per integration" and "HTTP method selection (POST, PUT, PATCH) per integration", which the integration wizard never offered, and three FAQ answers now say integrations send a JSON POST request with Basic Auth or Bearer Token in the standard Authorization header, instead of claiming any HTTP request or authentication method. The 2.0.4 entry about the request method now says it appears in the Dashboard's recent API calls; the API Log page has no method column.
+- The Dashboard's first-run panel now shows all four destinations (API or webhook, Google Sheets, Slack, email), says which ones need a connection, and links to Settings and the quick-start guide.
+- The fourth Dashboard card now shows your active integrations instead of the number of unique endpoint URLs.
+- On the free plan, the Error Type Distribution chart now covers the last 10 calls, matching the log below it.
+- The Dashboard header now shows the time the page was last updated.
+- The Dashboard setup guide can now be hidden and shown again, and it stays up until your first successful call instead of disappearing as soon as an integration is saved.
+- In the setup guide, the Google Sheets and Slack notes now reflect whether each is already connected.
+- The Starter Error Type Distribution chart is labelled "Last 10 calls", and calls logged in the same second are now listed in a stable order.
 ### Fixed
+- Google access tokens are now cached slightly shorter than their lifetime, and a rejected spreadsheet write is retried once with a fresh token so no order is skipped.
+- Spreadsheet write errors only report the spreadsheet as unreachable when the response says the file is gone or access was removed; other failures show a neutral message.
+- An order whose spreadsheet row number could not be read is now flagged so it can be traced.
+- Order Integrations list: the row divider now lines up across the whole row instead of breaking into offset segments.
+- The Slack settings card now starts on "Choose a channel…" until you save a default channel, so a channel is never shown as chosen when nothing has been saved.
+- The AnyAPI menu no longer loads its translations too early, which removes a PHP notice on WordPress 6.7 and later.
+- The Slack connection card now ignores a return from authorization that does not belong to the connection you started, so a stale or copied link cannot change the card.
+- The Google connection card now ignores a return from authorization that does not belong to the connection you started, so a stale or copied link cannot change the card.
+- Editing an integration created from a template no longer drops its template label.
+- Editing an integration is no longer blocked by its destination limit; only creating one, or changing its destination, is checked.
+- Integrations saved by older versions without a status, filter mode or creation time now fall back to active, basic filtering and an empty date instead of raising notices.
+- The Order Integrations list redrawn after a save now matches the first page load (trigger detail line and toggle title).
+- Slack webhooks used as a URL destination are now stored masked in the API Log, including when an expert-mode integration stops before sending. Existing log entries are not rewritten.
+- In Basic mode with an empty payload, line items, shipping lines, tax lines, fees and coupons are now sent as lists with their details (for example name, quantity and totals for products, rate code and tax total for taxes, code and discount for coupons), including each line's custom fields (meta data). Before, these lines arrived as entries keyed by item ID with no details.
+- Upgrade and other primary buttons in dark mode, and the API Log upgrade link, are now easier to read.
+- Links in dark mode, such as the Google Sheets and Slack connection links, are now easier to read.
+- Dashboard cards no longer report a percentage change when there were no calls yesterday, or 0 ms latency when no call was timed today.
+- The Error Type Distribution chart now counts responses outside 2xx, 4xx and 5xx under "Other".
+- Several grey, green and link colours on the Dashboard are now easier to read in light and dark mode.
+- Dashboard: raised text contrast of the chart total pill, the Updated time, and the setup guide's main button in dark mode.
+
+---
+
+## [2.0.6] (2026-09-17)
+
+### Added
+- Settings page now shows Lite's changelog when a Lite update is available.
+### Changed
+- Upgrade prompts now explain what you gain, instead of naming plan limits.
+- Feature list no longer references plans that are not yet available.
+### Fixed
+- Upgrade links across the plugin now behave consistently.
+- Removed an unused internal message that described monthly call limits inaccurately.
 
 ---
 

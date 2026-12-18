@@ -18,6 +18,9 @@ class OrderIntegrations {
   const INTEGRATION_KEY = 'anyapi_wc_orderapi';
   const APIKEY_KEY      = 'anyapi_wc_apikey';
 
+  // Slack Web API endpoint
+  const SLACK_POST_MESSAGE = 'https://slack.com/api/chat.postMessage';
+
   // WC status → trigger slug mapping
   const STATUS_TRIGGER_MAP = array(
     'pending'    => array( 'watch_orders', 'watch_new_orders', 'watch_pending_order' ),
@@ -283,8 +286,8 @@ class OrderIntegrations {
       }
 
       \Anyapi\AnyapiDebug::log( 'fire', 'Redirect followed', array(
-        'from_url'    => $current_url,
-        'to_url'      => $next_url,
+        'from_url'    => OrderIntegrationHandler::maskUrlForLog( $current_url ),
+        'to_url'      => OrderIntegrationHandler::maskUrlForLog( $next_url ),
         'status_code' => $code,
         'from_method' => $current_method,
         'to_method'   => $next_method,
@@ -303,6 +306,16 @@ class OrderIntegrations {
   // =========================================================================
 
   private function fireIntegration( \WC_Order $order, array $integration, bool $is_retry = false ): void {
+
+    // Over-limit integrations of a limited type do not fire; the set is re-read here, not taken from the record.
+    $gate_type = $integration['destination_type'] ?? 'url';
+    if ( in_array( $gate_type, OrderIntegrationHandler::limitedTypes(), true )
+      && in_array( (int) ( $integration['id'] ?? 0 ), OrderIntegrationHandler::destinationRoster( $gate_type )['over'], true ) ) {
+      \Anyapi\AnyapiDebug::log( 'trigger', 'Skipped: ' . $gate_type . ' integration over plan limit', array(
+        'integration_id' => $integration['id'] ?? '',
+      ) );
+      return;
+    }
 
     $order_id = $order->get_id();
 
@@ -328,7 +341,7 @@ class OrderIntegrations {
       // Basic mode: empty payload sends full order data; static JSON sent as-is.
       $decoded = json_decode( $raw_payload, true );
       if ( '' === $raw_payload || empty( $decoded ) ) {
-        $payload_json = wp_json_encode( $order_data );
+        $payload_json = wp_json_encode( self::basicPayloadData( $order_data ) );
       } else {
         $payload_json = $raw_payload;
       }
@@ -390,7 +403,7 @@ class OrderIntegrations {
           'status'    => 'error',
           'trigger'   => $integration['trigger'],
           'method'    => $integration['http_method'] ?? 'POST',
-          'api_url'   => $integration['api_url'] ?? '',
+          'api_url'   => OrderIntegrationHandler::maskSlackWebhook( (string) ( $integration['api_url'] ?? '' ) ),
           'payload'   => $filtered_payload,
           'response'  => 'Expert override not applied — fire aborted',
           'latency'   => null,
@@ -425,6 +438,208 @@ class OrderIntegrations {
         'latency'   => $latency,
       ) );
       return;
+    }
+
+    // ── Spreadsheet destination ─────────────────────────────────────────────
+    // Returns before the HTTP send block; only transient statuses get the single Cron retry.
+    if ( 'sheets' === $destination_type ) {
+      $start  = microtime( true );
+      $sheets = ( new GoogleSheets() )->appendOrder( $order );
+
+      if ( $sheets['retry'] && ! $is_retry ) {
+        \Anyapi\AnyapiDebug::log( 'fire', 'Transient failure — scheduling retry', array(
+          'integration_id' => $integration['id'] ?? '',
+          'http_code'      => $sheets['http_code'],
+          'status'         => $sheets['status'],
+          'delay_seconds'  => 60,
+        ) );
+        wp_schedule_single_event( time() + 60, 'anyapi_retry_integration', array( $order_id, $integration ) );
+        return;
+      }
+
+      $this->writeLog( array(
+        'order_id'  => $order_id,
+        'http_code' => $sheets['http_code'],
+        'status'    => $sheets['status'],
+        'trigger'   => $integration['trigger'],
+        'method'    => 'POST',
+        'api_url'   => $sheets['url'],
+        'payload'   => $sheets['payload'],
+        'response'  => $sheets['response'],
+        'latency'   => (int) round( ( microtime( true ) - $start ) * 1000 ),
+      ) );
+      return;
+    }
+
+    // ── Slack destination ───────────────────────────────────────────────────
+    // A channel id posts through the Web API and returns here; a webhook falls through to the HTTP block below.
+    if ( 'slack' === $destination_type ) {
+      $slack_channel_id = (string) ( $integration['slack_channel_id'] ?? '' );
+
+      if ( '' !== $slack_channel_id ) {
+        $token = (string) get_option( \Anyapi\Controller\SlackConnect::OPT_TOKEN, '' );
+        $body  = wp_json_encode( array(
+          'channel' => $slack_channel_id,
+          'text'    => $this->buildSlackMessage( $order, $integration ),
+        ) );
+
+        if ( '' === $token ) {
+          $this->writeLog( array(
+            'order_id'  => $order_id,
+            'http_code' => 0,
+            'status'    => 'error',
+            'trigger'   => $integration['trigger'],
+            'method'    => 'POST',
+            'api_url'   => self::SLACK_POST_MESSAGE,
+            'payload'   => $body,
+            'response'  => 'Slack is not connected.',
+            'latency'   => null,
+          ) );
+          return;
+        }
+
+        $start    = microtime( true );
+        $response = wp_remote_post( self::SLACK_POST_MESSAGE, array(
+          'headers' => array(
+            'Authorization' => 'Bearer ' . $token,
+            'Content-Type'  => 'application/json; charset=utf-8',
+          ),
+          'body'    => $body,
+          'timeout' => 15,
+        ) );
+        $latency = (int) round( ( microtime( true ) - $start ) * 1000 );
+
+        if ( is_wp_error( $response ) ) {
+          \Anyapi\AnyapiDebug::log( 'fire', 'Slack Web API error (WP_Error)', array(
+            'integration_id' => $integration['id'] ?? '',
+            'http_code'      => 0,
+            'ok'             => false,
+            'error'          => $response->get_error_message(),
+          ) );
+
+          // No answer at all is the most transient failure; one Cron retry, logged by the retry itself.
+          if ( ! $is_retry ) {
+            $delay = 60;
+
+            \Anyapi\AnyapiDebug::log( 'fire', 'Transient failure — scheduling retry', array(
+              'integration_id' => $integration['id'] ?? '',
+              'http_code'      => 0,
+              'error'          => $response->get_error_message(),
+              'delay_seconds'  => $delay,
+            ) );
+
+            wp_schedule_single_event( time() + $delay, 'anyapi_retry_integration', array( $order_id, $integration ) );
+            return;
+          }
+
+          $this->writeLog( array(
+            'order_id'  => $order_id,
+            'http_code' => 0,
+            'status'    => 'error',
+            'trigger'   => $integration['trigger'],
+            'method'    => 'POST',
+            'api_url'   => self::SLACK_POST_MESSAGE,
+            'payload'   => $body,
+            'response'  => $response->get_error_message() . ' (retried after connection error)',
+            'latency'   => null,
+          ) );
+          return;
+        }
+
+        $resp_body = wp_remote_retrieve_body( $response );
+        $parsed    = json_decode( $resp_body, true );
+        $ok        = is_array( $parsed ) && true === ( $parsed['ok'] ?? false );
+
+        \Anyapi\AnyapiDebug::log( 'fire', 'Slack Web API response', array(
+          'integration_id' => $integration['id'] ?? '',
+          'http_code'      => wp_remote_retrieve_response_code( $response ),
+          'ok'             => $ok,
+          'error'          => is_array( $parsed ) ? (string) ( $parsed['error'] ?? '' ) : '',
+        ) );
+
+        $resp_code   = (int) wp_remote_retrieve_response_code( $response );
+        $retry_note  = '';
+        $slack_error = '';
+
+        if ( ! $ok ) {
+          $slack_error = is_array( $parsed ) ? (string) ( $parsed['error'] ?? '' ) : '';
+          $error_class = $this->classifySlackError( $slack_error );
+
+          if ( 'transient' === $error_class && ! $is_retry ) {
+            $delay       = 60;
+            $retry_after = wp_remote_retrieve_header( $response, 'retry-after' );
+            if ( is_numeric( $retry_after ) ) {
+              $delay = min( 300, max( 1, (int) $retry_after ) );
+            }
+
+            \Anyapi\AnyapiDebug::log( 'fire', 'Transient failure — scheduling retry', array(
+              'integration_id' => $integration['id'] ?? '',
+              'http_code'      => $resp_code,
+              'error'          => $slack_error,
+              'delay_seconds'  => $delay,
+            ) );
+
+            wp_schedule_single_event( time() + $delay, 'anyapi_retry_integration', array( $order_id, $integration ) );
+            return;
+          }
+
+          if ( 'channel' === $error_class ) {
+            // Re-read the stored record: on a Cron retry the integration is a snapshot from scheduling time.
+            $stored = get_option( OrderIntegrationHandler::OPTION_KEY, array() );
+            $rec_id = $integration['id'] ?? '';
+
+            if ( '' !== $rec_id && isset( $stored[ $rec_id ] ) ) {
+              $stored[ $rec_id ]['slack_channel_error']    = $slack_error;
+              $stored[ $rec_id ]['slack_channel_error_at'] = current_time( 'mysql' );
+              update_option( OrderIntegrationHandler::OPTION_KEY, $stored );
+            }
+          }
+
+          // Only a recognised connection-level error clears the site-wide connection; never a fallback.
+          if ( 'connection' === $error_class ) {
+            \Anyapi\Controller\SlackConnect::invalidateConnection( $slack_error );
+          }
+        }
+
+        if ( $is_retry ) {
+          $retry_note = sprintf( ' (retried after %s)', $resp_code );
+        }
+
+        $this->writeLog( array(
+          'order_id'  => $order_id,
+          'http_code' => wp_remote_retrieve_response_code( $response ),
+          'status'    => $ok ? 'success' : 'error',
+          'trigger'   => $integration['trigger'],
+          'method'    => 'POST',
+          'api_url'   => self::SLACK_POST_MESSAGE,
+          'payload'   => $body,
+          'response'  => $resp_body . $retry_note,
+          'latency'   => $latency,
+        ) );
+        return;
+      }
+
+      // A cleared channel with no webhook would otherwise return silently below; log it. Nothing to retry until a channel is chosen.
+      if ( '' === (string) ( $integration['slack_webhook'] ?? '' ) && '' !== (string) ( $integration['slack_channel_error'] ?? '' ) ) {
+        $this->writeLog( array(
+          'order_id'  => $order_id,
+          'http_code' => 0,
+          'status'    => 'error',
+          'trigger'   => $integration['trigger'],
+          'method'    => 'POST',
+          'api_url'   => self::SLACK_POST_MESSAGE,
+          'payload'   => wp_json_encode( array( 'text' => $this->buildSlackMessage( $order, $integration ) ) ),
+          'response'  => 'No Slack channel is set for this integration.',
+          'latency'   => null,
+        ) );
+        return;
+      }
+
+      $integration['api_url']    = (string) ( $integration['slack_webhook'] ?? '' );
+      $integration['http_method'] = 'POST';
+      $integration['headers']     = array();
+      $auth_header                = array();
+      $filtered_payload           = wp_json_encode( array( 'text' => $this->buildSlackMessage( $order, $integration ) ) );
     }
 
     // ── HTTP request ──────────────────────────────────────────────────────
@@ -469,6 +684,7 @@ class OrderIntegrations {
     $final_method = $result['final_method'];
 
     $latency_ms = (int) round( ( microtime( true ) - $start_time ) * 1000 );
+    $log_url    = OrderIntegrationHandler::maskSlackWebhook( $final_url );
 
     $is_error_response = is_wp_error( $response );
     $resp_code          = $is_error_response ? 0 : wp_remote_retrieve_response_code( $response );
@@ -478,14 +694,14 @@ class OrderIntegrations {
     if ( $is_error_response ) {
       \Anyapi\AnyapiDebug::log( 'fire', 'HTTP error (WP_Error)', array(
         'integration_id' => $integration['id'] ?? '',
-        'url'            => $final_url,
+        'url'            => OrderIntegrationHandler::maskUrlForLog( $final_url ),
         'error_message'  => $response->get_error_message(),
       ) );
     } else {
       $resp_body = wp_remote_retrieve_body( $response );
       \Anyapi\AnyapiDebug::log( 'fire', 'HTTP response', array(
         'integration_id' => $integration['id'] ?? '',
-        'url'            => $final_url,
+        'url'            => OrderIntegrationHandler::maskUrlForLog( $final_url ),
         'method'         => $final_method,
         'response_code'  => $resp_code,
         'response_body'  => mb_substr( $resp_body, 0, 500 ),
@@ -526,7 +742,7 @@ class OrderIntegrations {
         'status'    => 'error',
         'trigger'   => $integration['trigger'],
         'method'    => $final_method,
-        'api_url'   => $final_url,
+        'api_url'   => $log_url,
         'payload'   => $filtered_payload,
         'response'  => $response->get_error_message() . $retry_note,
         'latency'   => null,
@@ -542,12 +758,39 @@ class OrderIntegrations {
       'status'    => $status,
       'trigger'   => $integration['trigger'],
       'method'    => $final_method,
-      'api_url'   => $final_url,
+      'api_url'   => $log_url,
       'payload'   => $filtered_payload,
       'response'  => wp_remote_retrieve_body( $response ) . $retry_note,
       'latency'   => $latency_ms,
     ) );
 
+  }
+
+  // =========================================================================
+  // Classify a Slack Web API error string
+  // =========================================================================
+
+  // Returns 'connection', 'channel' or 'transient'. Anything unlisted is transient on purpose: see the comment.
+  private function classifySlackError( string $error ): string {
+
+    // Token is dead for the whole site. invalid_auth and account_inactive are measured; token_revoked is inferred, not measured.
+    $connection = array( 'invalid_auth', 'token_revoked', 'account_inactive' );
+
+    // Destination channel is gone. channel_not_found and is_archived are both measured.
+    $channel = array( 'channel_not_found', 'is_archived' );
+
+    if ( in_array( $error, $connection, true ) ) {
+      return 'connection';
+    }
+
+    if ( in_array( $error, $channel, true ) ) {
+      return 'channel';
+    }
+
+    // Default is transient, including the named server-side errors (inferred, not measured). The two mistakes
+    // are not symmetric: a permanent error read as transient costs one retry, while a transient error read as
+    // permanent stops a working integration for a user who did nothing wrong. Do not invert this.
+    return 'transient';
   }
 
   // =========================================================================
@@ -587,6 +830,25 @@ class OrderIntegrations {
 
     // Fallback: treat as raw Bearer token
     return array( 'Authorization' => 'Bearer ' . $api_key_ref );
+  }
+
+  /**
+   * Order data for the Basic payload, with each item group as a list of item data.
+   * Order items do not serialize to JSON on their own, so each one is read through get_data().
+   *
+   * @param array $order_data Result of WC_Order::get_data(); not modified.
+   * @return array
+   */
+  private static function basicPayloadData( array $order_data ): array {
+    foreach ( array( 'line_items', 'tax_lines', 'shipping_lines', 'fee_lines', 'coupon_lines' ) as $group ) {
+      if ( isset( $order_data[ $group ] ) && is_array( $order_data[ $group ] ) ) {
+        $order_data[ $group ] = array_values( array_map(
+          static fn( $item ) => $item instanceof \WC_Order_Item ? $item->get_data() : $item,
+          $order_data[ $group ]
+        ) );
+      }
+    }
+    return $order_data;
   }
 
   // =========================================================================
@@ -687,6 +949,48 @@ class OrderIntegrations {
   }
 
   // =========================================================================
+  // Slack destination helpers
+  // =========================================================================
+
+  /**
+   * Build the Slack message text: the preset order card, or the stored custom text on plans that allow it.
+   */
+  private function buildSlackMessage( \WC_Order $order, array $integration ): string {
+    // Slack mrkdwn treats & < > as control characters.
+    $esc = static fn( $text ) => str_replace( array( '&', '<', '>' ), array( '&amp;', '&lt;', '&gt;' ), (string) $text );
+
+    $custom = trim( (string) ( $integration['slack_message'] ?? '' ) );
+    if ( '' !== $custom && ! empty( \Anyapi\PlanDefaults::limits()['slack_custom_body'] ) ) {
+      return $this->interpolateEmailBody( $custom, $order->get_id(), $esc );
+    }
+
+    $max   = 5;
+    $parts = array();
+    $count = 0;
+    foreach ( $order->get_items() as $item ) {
+      $count++;
+      if ( $count <= $max ) {
+        $parts[] = sprintf( '%s × %s', $esc( $item->get_quantity() ), $esc( $item->get_name() ) );
+      }
+    }
+    $items_line = implode( ' · ', $parts );
+    if ( $count > $max ) {
+      $items_line .= sprintf( ' +%d more items', $count - $max );
+    }
+
+    return sprintf(
+      "New order *#%s* — %s %s\n%s\nTotal: %s %s · Status: %s",
+      $esc( $order->get_order_number() ),
+      $esc( $order->get_billing_first_name() ),
+      $esc( $order->get_billing_last_name() ),
+      $items_line,
+      $esc( $order->get_total() ),
+      $esc( $order->get_currency() ),
+      $esc( $order->get_status() )
+    );
+  }
+
+  // =========================================================================
   // Email destination helpers
   // =========================================================================
 
@@ -704,8 +1008,9 @@ class OrderIntegrations {
    * Starter ships order_summary + order_id only. Lite extends the map via
    * the anyapi_email_tokens filter — the full payload engine stays out of
    * the email path by design.
+   * An optional escaper is applied to token values only, never to the body.
    */
-  private function interpolateEmailBody( string $body, int $order_id ): string {
+  private function interpolateEmailBody( string $body, int $order_id, ?callable $escape = null ): string {
     if ( '' === $body ) {
       return $body;
     }
@@ -721,8 +1026,10 @@ class OrderIntegrations {
 
     $tokens = apply_filters( 'anyapi_email_tokens', $tokens, $order_id, $body );
 
+    // Slack passes an escaper; the email path passes none and stays plain text.
     foreach ( $tokens as $key => $value ) {
-      $body = str_replace( '{{' . $key . '}}', (string) $value, $body );
+      $replacement = ( null === $escape ) ? (string) $value : (string) $escape( (string) $value );
+      $body        = str_replace( '{{' . $key . '}}', $replacement, $body );
     }
 
     return $body;
@@ -730,8 +1037,7 @@ class OrderIntegrations {
 
   /**
    * Build a plain-text order summary from the live order object.
-   * Reads wc_get_order() directly rather than the stored payload array,
-   * since store-api orders serialize line_items to null stubs.
+   * Reads wc_get_order() directly rather than the payload, so the summary does not depend on its format.
    */
   private function buildOrderSummary( int $order_id ): string {
     $order = wc_get_order( $order_id );

@@ -59,6 +59,10 @@ class PlanHelper {
 				'upgrade_url'        => anyapi_utm_url( 'https://anyapiplugin.com/pricing', 'plugin', 'upgrade' ),
 				'allowed_triggers'   => self::STARTER_TRIGGERS,
 				'email_destinations' => 1,
+				'sheets_destinations' => 1,
+				'email_custom_body' => false,
+				'slack_destinations' => 1,
+				'slack_custom_body' => false,
 			),
 			'lite' => array(
 				'label'              => 'Lite',
@@ -72,7 +76,11 @@ class PlanHelper {
 				'sites_limit'        => 1,
 				'upgrade_url'        => anyapi_utm_url( 'https://anyapiplugin.com/pricing', 'plugin', 'upgrade' ),
 				'allowed_triggers'   => array(),
-				'email_destinations' => PHP_INT_MAX,
+				'email_destinations' => 3,
+				'sheets_destinations' => 3,
+				'email_custom_body' => true,
+				'slack_destinations' => 3,
+				'slack_custom_body' => true,
 			),
 			'plus' => array(
 				'label'              => 'Plus',
@@ -87,6 +95,10 @@ class PlanHelper {
 				'upgrade_url'        => anyapi_utm_url( 'https://anyapiplugin.com/pricing', 'plugin', 'upgrade' ),
 				'allowed_triggers'   => array(),
 				'email_destinations' => PHP_INT_MAX,
+				'sheets_destinations' => PHP_INT_MAX,
+				'email_custom_body' => true,
+				'slack_destinations' => PHP_INT_MAX,
+				'slack_custom_body' => true,
 			),
 			'agency' => array(
 				'label'              => 'Agency',
@@ -101,6 +113,10 @@ class PlanHelper {
 				'upgrade_url'        => '',
 				'allowed_triggers'   => array(),
 				'email_destinations' => PHP_INT_MAX,
+				'sheets_destinations' => PHP_INT_MAX,
+				'email_custom_body' => true,
+				'slack_destinations' => PHP_INT_MAX,
+				'slack_custom_body' => true,
 			),
 		);
 	}

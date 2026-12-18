@@ -3,17 +3,17 @@ Contributors: anyapi
 Donate link:
 Tags: woocommerce, order notification, email notification, google sheets, erp
 Requires at least: 6.2
-Tested up to: 7.1
-Requires PHP: 7.4
-Stable tag: 2.0.6
+Tested up to: 7.2
+Requires PHP: 8.0
+Stable tag: 2.1.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
-Send order details anywhere — an API, a webhook, or email — automatically. No code, every call logged. Start from a template.
+Send order details anywhere — an API, a webhook, email, Google Sheets or Slack — automatically. No code, every call logged. Start from a template.
 
 == Description ==
 
-**AnyAPI** watches your WooCommerce orders. The moment one comes in, it sends the order details where they need to go — a REST API, a webhook, or an email address.
+**AnyAPI** watches your WooCommerce orders. The moment one comes in, it sends the order details where they need to go — a REST API, a webhook, an email address, a Google Sheet or a Slack channel.
 
 That replaces the copying by hand: new orders into your ERP or CRM, a ship notice to your fulfilment partner, a running record of the day's orders, or an alert to the team the moment an order is paid.
 
@@ -26,7 +26,7 @@ Every call is logged, so you can see it arrived — and a temporary failure on t
 AnyAPI does one thing and does it precisely: it takes the order data WooCommerce already has, shapes it the way the receiving system expects, and delivers it the moment the order event fires — then shows you that it arrived.
 
 * **Point it at a recipient and it runs** — set who should receive the order, and from then on every new order goes out on its own.
-* **One order, wherever it needs to go** — the same details can be sent to a REST API, a webhook, or an email address, so changing or adding a destination later isn't a rebuild.
+* **One order, wherever it needs to go** — the same details can be sent to a REST API, a webhook, an email address, a Google Sheet or a Slack channel, so changing or adding a destination later isn't a rebuild.
 * **It leaves the moment the order does** — a new order, a payment, or a status you choose is enough to trigger it; you don't press anything.
 * **You can see it arrived** — every attempt is recorded with the response it got, shown in your dashboard, and a momentary failure on the other end is retried on its own.
 
@@ -36,17 +36,13 @@ AnyAPI does one thing and does it precisely: it takes the order data WooCommerce
 
 Keeping a spreadsheet of your orders usually means exporting a CSV every few days, or copying orders across by hand — and it falls out of date the moment the next order arrives. AnyAPI adds each order to a Google Sheet as it happens, so the sheet keeps itself current. Every order becomes a new row you can sort, filter, or hand to someone who doesn't have access to WooCommerce — a bookkeeper, a supplier, a partner.
 
-It works with a webhook and a short Google Apps Script, both covered step by step in the guide.
-
-→ [Send WooCommerce orders to Google Sheets](https://anyapiplugin.com/woocommerce-google-sheets/?utm_source=starter&utm_medium=readme&utm_campaign=usecases)
+Connect your Google account once in Settings, then start from the Google Sheets template. AnyAPI creates the spreadsheet with your first order and adds a row for every order after that: time received, order number, date, customer, email, total, currency and status. No script to write.
 
 #### Tell your team the moment an order comes in
 
 Nobody wants to sit watching the orders screen — but for a busy store, knowing an order landed the second it happens changes how fast you can act on it. AnyAPI posts each new order straight into a Slack channel, so the whole team sees it in the place they're already working. Order number, total, and the details that matter, dropped in as it happens — no one has to log in to WooCommerce to find out.
 
-It works with a Slack incoming webhook, set up in a few minutes.
-
-→ [Quick start: WooCommerce orders to Slack](https://anyapiplugin.com/docs/quick-start-slack-notification/?utm_source=starter&utm_medium=readme&utm_campaign=usecases)
+Connect your Slack workspace once in Settings and pick a channel, or paste an incoming webhook URL if your workspace blocks app installs. Each message carries the order number, customer name, up to five items, the total and the status.
 
 #### Email the order details automatically
 
@@ -80,16 +76,51 @@ AnyAPI Lite builds on the free version with the controls a store needs once orde
 **Lite highlights:**
 
 * **JSON Filter** — choose exactly which order fields to send, rename them, or set fixed values.
-* **Full order log** — keep every call you've ever made, and search your history by order ID, URL, or payload to open any call and see the exact data that was sent.
+* **Full order log** — see every call you've ever made, and search your history by order ID, URL, or payload to open any call and see the exact data that was sent.
 * **More order triggers** — fire on more of WooCommerce's order events, not just the main three.
 * **Multiple email recipients** — send the same order to several addresses.
 * **Direct email support** — email help from Author.
+
+== External services ==
+
+AnyAPI only contacts the services below when you turn on the feature that uses them. Every request goes through WordPress and carries the standard WordPress user agent, which includes your WordPress version and site address.
+
+= AnyAPI connection service (anyapiplugin.com) =
+
+Connects your site to Google and Slack. You sign in to Google or Slack through this service, which then hands the connection back to your site.
+
+* When: you click Connect for Google or Slack, or Disconnect for Google. For Google, also when your site needs a fresh access token: to write an order to your spreadsheet, to show the spreadsheet's name and owner, or after Google rejects an expired token.
+* What is sent: your site's domain and settings page address, and a one-time connection code. For Google, once connected, also the connection ID and secret that identify your site. No order data is sent to this service.
+* Terms of service: https://anyapiplugin.com/terms/
+* Privacy policy: https://anyapiplugin.com/privacy/
+
+= Google Sheets and Google Drive =
+
+Used by the Google Sheets integration.
+
+* When: an order matches a Google Sheets integration; the spreadsheet is created for the first time; the settings page shows the spreadsheet's name and owner.
+* What is sent: one row per order with the time received, order ID, order date, customer name, customer email, order total, currency and order status. When the spreadsheet is created, its title and header row are sent. To show the spreadsheet's name and owner, its ID is sent.
+* Terms of service: https://policies.google.com/terms
+* Privacy policy: https://policies.google.com/privacy
+
+= Slack =
+
+Used by the Slack integration, whether connected through the Connect button or through an incoming webhook URL you paste in.
+
+* When: an order matches a Slack integration; you connect or disconnect Slack; the channel list is loaded; you delete the plugin while Slack is connected, so that access is revoked.
+* What is sent: the order number, the billing first and last name, up to five item names and quantities, the order total, currency and status. On Lite, you can write your own message text instead, with order details filled in.
+* Terms of service: https://slack.com/terms-of-service/api
+* Privacy policy: https://slack.com/trust/privacy/privacy-policy
+
+= Endpoints you set up =
+
+Order data is also sent to the REST APIs, webhook URLs and email addresses you add in your integrations, using the fields you choose. The REST API tester sends the request you build, including any saved API key you select, to the URL you enter. If an endpoint answers with a redirect, AnyAPI follows it up to three times, so your data can reach the address the redirect points to. These services are chosen by you, and their own terms and privacy policies apply.
 
 == Frequently Asked Questions ==
 
 = Is AnyAPI free to use? =
 
-Yes. The free version on WordPress.org includes 1 API Key, the three main order triggers, unlimited API calls (throttled after 500/month), and a real-time API Log of your last 10 calls.
+Yes. The free version on WordPress.org includes 1 API Key, the three main order triggers, ready-made Email, Google Sheets and Slack templates (one destination each), unlimited API calls (throttled after 500/month), and a real-time API Log of your last 10 calls.
 
 = Do I need coding skills to use AnyAPI? =
 
@@ -105,7 +136,7 @@ Yes. The free version includes a ready-made Email template — pick who should r
 
 = Can I connect WooCommerce to any REST API? =
 
-Yes. If your external system has a REST API that accepts HTTP requests, AnyAPI can send WooCommerce order data to it. This includes ERPs, CRMs, messaging platforms, spreadsheets, fulfillment systems, and any custom API endpoint.
+Yes. If your external system has a REST API that accepts a JSON POST request, AnyAPI can send WooCommerce order data to it. This includes ERPs, CRMs, messaging platforms, spreadsheets, fulfillment systems, and any custom API endpoint.
 
 = Can AnyAPI send data to a webhook URL? =
 
@@ -125,7 +156,7 @@ The JSON Filter lets you choose exactly which WooCommerce order fields to send i
 
 = How do API Logs help me debug failed integrations? =
 
-Every API call is recorded in AnyAPI's API Log with its HTTP status code, the API response, and latency, so you can see whether each call went through and what came back. The free version keeps your last 10 calls. AnyAPI Lite keeps your full history and adds the full request payload, search by order ID, URL, or payload, and filtering by status (2xx / 4xx / 5xx).
+Every API call is recorded in AnyAPI's API Log with its HTTP status code, the API response, and latency, so you can see whether each call went through and what came back. The free version shows your last 10 calls. AnyAPI Lite shows your full history and adds the full request payload, search by order ID, URL, or payload, and filtering by status (2xx / 4xx / 5xx).
 
 = What happens if the receiving API is temporarily down? =
 
@@ -137,7 +168,7 @@ Yes. If you have access to the WhatsApp Business API — for example through a p
 
 = Can I send WooCommerce orders to LINE Messaging API or Slack? =
 
-Yes. AnyAPI works with any REST API that accepts HTTP requests — including LINE Messaging API, Slack Incoming Webhooks, Telegram Bot API, Discord Webhooks, and more.
+Yes. Slack has its own destination: connect your workspace in Settings and pick a channel, or paste an incoming webhook URL if your workspace blocks app installs. For LINE Messaging API, Telegram Bot API, Discord webhooks and similar services, AnyAPI works with any REST API that accepts a JSON POST request.
 
 = Can AnyAPI connect WooCommerce to an ERP system? =
 
@@ -145,11 +176,11 @@ Yes. If your ERP system (SAP, Oracle NetSuite, Microsoft Dynamics, or a custom E
 
 = What authentication methods does AnyAPI support? =
 
-AnyAPI supports Basic Auth (username + password) and Bearer Token authentication. Compatible with any REST API that uses standard HTTP authentication methods.
+AnyAPI supports Basic Auth (username + password) and Bearer Token authentication, sent in the standard Authorization header.
 
 = Is AnyAPI a Zapier or Make alternative for WooCommerce? =
 
-For sending WooCommerce order data to external APIs, you can start on the free version. AnyAPI runs entirely inside your WordPress installation, with no per-task pricing, no external platform dependency, and your order data never leaves your server. It's built to do order-to-API automation well, rather than to be a general-purpose automation platform.
+For sending WooCommerce order data to external APIs, you can start on the free version. AnyAPI runs entirely inside your WordPress installation, with no per-task pricing and no automation platform in between: order data goes straight from your site to the destinations you set up. It's built to do order-to-API automation well, rather than to be a general-purpose automation platform.
 
 == Screenshots ==
 
@@ -157,12 +188,40 @@ For sending WooCommerce order data to external APIs, you can start on the free v
 2. **Google Sheets** — Log every WooCommerce order to a Google Sheet as it happens
 3. **Slack** — Post each new order straight into a Slack channel
 4. **Order API Automation** — Configure WooCommerce order triggers and connect to any REST API endpoint
-5. **Dashboard** — Overview of API activity, integration status, and quick stats
+5. **Dashboard** — Get started with four destinations, then follow today's calls and your recent activity at a glance
 6. **API Logs** — Search your full history, check success rates, and open any call to see the exact payload that was sent (AnyAPI Lite)
 7. **JSON Filter** — Select exactly which WooCommerce order fields to include in your API payload (AnyAPI Lite)
 8. **Dark mode** — The full AnyAPI admin in dark mode
 
 == Changelog ==
+
+= 2.1.0 (2026-12-18) =
+* Added    - Google Sheets destination: connect a Google account in Settings and log each new order as a row in a spreadsheet, set up from the Templates page.
+* Added    - Slack destination: connect a Slack workspace in Settings and post orders to a channel you pick, or paste an incoming webhook URL where app installs are blocked.
+* Added    - Slack: choose a default channel on the Settings card. A post that does not reach Slack is retried once, and an integration whose channel or connection is gone is marked in the list with the reason.
+* Added    - Email messages now come with a ready-made Preset message; AnyAPI Lite adds a write-your-own Custom mode.
+* Added    - Integrations above your plan's limit, for example after a downgrade, are paused rather than removed, and the list shows which one keeps running.
+* Changed  - AnyAPI now requires PHP 8.0 or later.
+* Changed  - New Integration always starts a URL / API integration; email, spreadsheet and Slack integrations start from their template.
+* Changed  - The Dashboard's getting-started panel now lists the four destinations (email, Google Sheets, Slack, URL / API), shows which are already connected, and can be hidden. It stays until an integration has sent its first successful call.
+* Changed  - Dashboard cards show "No calls yet today" instead of 0% when nothing has run today, and Active Integrations counts saved and active integrations separately.
+* Changed  - On the free version, the Error Type Distribution chart covers your last 10 calls; AnyAPI Lite shows all-time totals.
+* Changed  - The Templates page labels every template Included and shows how many you use against your plan's limit.
+* Changed  - Upgrade windows now use the same wording and numbers as the plan comparison. On AnyAPI Lite, reaching a limit shows a short note with your plan's number instead.
+* Changed  - The debug log now hides credential values (such as keys, tokens, secrets, signatures and passwords) in destination URL query parameters.
+* Changed  - Slack webhook addresses used as a URL destination are now stored masked in the API Log. Existing entries are not changed.
+* Improved - The Google connection card shows the account that owns your spreadsheet once it has been created, the connection date in your site's timezone, and links to up to five earlier spreadsheets with the account that owns each.
+* Improved - A spreadsheet problem stays on the card until it is fixed, and says whether to start a new spreadsheet or reconnect.
+* Improved - Google access is refreshed before it expires, and a rejected spreadsheet write is retried once so no order is skipped.
+* Improved - Disconnecting Slack or deleting the plugin revokes the Slack token and removes it from the site.
+* Fixed    - A return from Google or Slack authorization is ignored unless it belongs to the connection you started.
+* Fixed    - Editing an integration made from a template no longer removes its template label.
+* Fixed    - Editing an integration is no longer blocked by its destination limit.
+* Fixed    - Integrations saved by older versions now show their status, filter and creation date correctly.
+* Fixed    - Order Integrations list rows now line up across the whole row.
+* Fixed    - Basic mode now sends the details of every order line (products, shipping, tax, fees and coupons), including each line's custom fields, instead of empty entries. If your store keeps sensitive data on order lines, check what your endpoint receives.
+* Fixed    - Removed a PHP notice about translations loading too early on WordPress 6.7 and later.
+* Fixed    - Dashboard text and the primary button in dark mode now meet WCAG contrast (4.5:1).
 
 = 2.0.6 (2026-09-17) =
 * Fixed    - Upgrade links across the plugin now behave consistently.
@@ -188,7 +247,7 @@ For sending WooCommerce order data to external APIs, you can start on the free v
 * Added    - Email destination for order integrations: send order notifications by email (recipient, subject, intro message) with an automatic order summary including per-item weight and dimensions. {{order_id}} is supported in the To and Subject fields.
 * Added    - API Log now records and shows the response body for each call, so failed integrations are self-diagnosable.
 * Fixed    - Order integrations now follow HTTP 3xx redirects correctly (301/302/303 convert to GET), fixing false 400 errors with endpoints like Google Apps Script.
-* Fixed    - API Log now shows the real request method (GET/POST/Email) instead of always POST.
+* Fixed    - The Dashboard's recent API calls now show the real request method (GET/POST/Email) instead of always POST.
 
 = 2.0.3 (2026-07-10) =
 * Improved - Review prompt now appears only after recent successful automations, not during error troubleshooting
@@ -213,8 +272,6 @@ For sending WooCommerce order data to external APIs, you can start on the free v
 * Redesign - API Logs with real-time status cards and latency tracking
 * Redesign - Settings page with plan comparison and license management
 * Added    - Multiple API Key support with Bearer Token and Basic Auth
-* Added    - Custom HTTP headers per integration
-* Added    - HTTP method selection (POST, PUT, PATCH) per integration
 * Added    - Integration naming for easier management
 * Added    - WP Cron throttle retry when monthly call limit is reached
 * Added    - Dark mode across all admin pages
@@ -255,6 +312,11 @@ For sending WooCommerce order data to external APIs, you can start on the free v
 
 = 1.0.0 (2025-05-27) =
 * Initial release
+
+== Upgrade Notice ==
+
+= 2.1.0 =
+Requires PHP 8.0 or later. Adds Google Sheets and Slack destinations. If you use AnyAPI Lite, update it to 2.0.6 or later so your plan's limits apply.
 
 == Installation ==
 

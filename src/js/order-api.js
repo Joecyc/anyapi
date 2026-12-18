@@ -28,7 +28,13 @@ document.addEventListener("DOMContentLoaded", function () {
 
     fromTemplate: false,
     templateId: "",
+    slackStoredChannel: "", // first two webhook path segments of the stored webhook
+    slackChannelMode: "channel", // "channel" or "webhook"
   };
+
+  // One automatic attempt per page load. A second open would otherwise hit Slack again for a list
+  // that is empty because the workspace has no public channels, not because the cache was cold.
+  let slackAutoFetchTried = false;
 
   // ===========================================================================
   // DOM refs
@@ -159,56 +165,134 @@ document.addEventListener("DOMContentLoaded", function () {
   };
 
   // ===========================================================================
-  // Destination type (Step 1: URL vs Email)
+  // Destination panels (show/hide per destination, set by the entry point)
   // ===========================================================================
 
   function applyDestinationUI(type) {
     state.destinationType = type;
 
-    document.querySelectorAll(".dest-btn").forEach((b) => {
-      b.classList.toggle("active", b.dataset.dest === type);
-    });
-
     const urlFields = document.getElementById("dest-url-fields");
     const emailFields = document.getElementById("dest-email-fields");
+    const sheetsFields = document.getElementById("dest-sheets-fields");
+    const slackFields = document.getElementById("dest-slack-fields");
     const filterUiWrap = document.getElementById("filter-ui-wrap");
     const emailBodyNote = document.getElementById("email-body-note");
+    const sheetsFilterNote = document.getElementById("sheets-filter-note");
+    const slackFilterNote = document.getElementById("slack-filter-note");
     const step3Desc = document.getElementById("step3-desc");
 
-    if (type === "email") {
-      if (urlFields) urlFields.hidden = true;
-      if (emailFields) emailFields.hidden = false;
-      if (filterUiWrap) filterUiWrap.hidden = true;
-      if (emailBodyNote) emailBodyNote.hidden = false;
-      if (step3Desc) step3Desc.hidden = true;
+    const isEmail = type === "email";
+    const isSheets = type === "sheets";
+    const isSlack = type === "slack";
+    const isUrl = !isEmail && !isSheets && !isSlack;
+
+    if (urlFields) urlFields.hidden = !isUrl;
+    if (emailFields) emailFields.hidden = !isEmail;
+    if (sheetsFields) sheetsFields.hidden = !isSheets;
+    if (slackFields) slackFields.hidden = !isSlack;
+    if (filterUiWrap) filterUiWrap.hidden = !isUrl;
+    if (emailBodyNote) emailBodyNote.hidden = !isEmail;
+    if (sheetsFilterNote) sheetsFilterNote.hidden = !isSheets;
+    if (slackFilterNote) slackFilterNote.hidden = !isSlack;
+    if (step3Desc) step3Desc.hidden = !isUrl;
+
+    // Template context only; the generic path hides both via applyContextUI.
+    if (state.fromTemplate) {
+      const hdrEmail = document.getElementById("tpl-header-email");
+      const hdrSheets = document.getElementById("tpl-header-sheets");
+      const hdrSlack = document.getElementById("tpl-header-slack");
+      if (hdrEmail) hdrEmail.hidden = !isEmail;
+      if (hdrSheets) hdrSheets.hidden = !isSheets;
+      if (hdrSlack) hdrSlack.hidden = !isSlack;
+    }
+
+    if (!isUrl) {
       state.filterMode = "basic";
       filterModeBtns.forEach((b) =>
         b.classList.toggle("active", b.dataset.mode === "basic"),
       );
-    } else {
-      if (urlFields) urlFields.hidden = false;
-      if (emailFields) emailFields.hidden = true;
-      if (filterUiWrap) filterUiWrap.hidden = false;
-      if (emailBodyNote) emailBodyNote.hidden = true;
-      if (step3Desc) step3Desc.hidden = false;
     }
 
+    // Not connected: block step 1 only while the destination is a spreadsheet.
+    const step1Next = document.querySelector(
+      '.step-panel[data-step="1"] .next-step',
+    );
+    if (step1Next) step1Next.disabled = isSheets && !isGoogleConnected();
+
     clearErrors();
+
+    // Runs only from the user opening the Slack step or loading a Slack record, never on page render:
+    // no outbound request is made before the user has acted.
+    // A webhook record shows no dropdown, so the list is not needed there, and spending the one
+    // automatic attempt on it would leave the channel path without one.
+    if (
+      isSlack &&
+      isSlackConnected() &&
+      effectiveSlackMode() === "channel" &&
+      !slackAutoFetchTried
+    ) {
+      const channelSelect = document.getElementById("slack-channel");
+      const hasChannels =
+        !!channelSelect &&
+        Array.from(channelSelect.options).some((o) => o.value !== "");
+      if (channelSelect && !hasChannels) {
+        slackAutoFetchTried = true;
+        refreshSlackChannels().then((count) => {
+          if (0 === count) showSlackChannelsEmpty();
+          // Only the automatic load applies the default: nothing the user did left the select empty,
+          // the list simply was not there yet. A refresh the user pressed must keep an empty
+          // selection they chose, so that handler deliberately does not do this.
+          if (count > 0 && channelSelect.value === "") selectDefaultSlackChannel();
+        });
+      }
+    }
   }
 
-  document.querySelectorAll(".dest-btn").forEach((btn) => {
-    btn.addEventListener("click", function () {
-      if (this.dataset.locked === "1") {
-        openUpgradeModal(cfg.i18n?.email_dest_locked, {
-          label: cfg.i18n?.go_to_templates,
-          url: cfg.templatesUrl,
-          title: cfg.i18n?.email_dest_title,
-        });
-        return;
-      }
-      applyDestinationUI(this.dataset.dest);
-    });
-  });
+  function isGoogleConnected() {
+    return (
+      document.getElementById("dest-sheets-fields")?.dataset.googleConnected ===
+      "1"
+    );
+  }
+
+  function isSlackConnected() {
+    return (
+      document.getElementById("dest-slack-fields")?.dataset.slackConnected === "1"
+    );
+  }
+
+  // The default channel is the whole point of the connect step. It can only be applied once the
+  // list exists, which is not true during a reset on a site whose cache has dropped the list.
+  function selectDefaultSlackChannel() {
+    const slackSelect = document.getElementById("slack-channel");
+    const defaultChannel =
+      document.getElementById("dest-slack-fields")?.dataset.defaultChannel || "";
+    if (slackSelect) {
+      const hasDefault =
+        defaultChannel !== "" &&
+        slackSelect.querySelector(`option[value="${defaultChannel}"]`) !== null;
+      slackSelect.value = hasDefault ? defaultChannel : "";
+    }
+  }
+
+  // A workspace that is not connected has no channel list, so the channel path cannot be
+  // reached there at all. Deciding that in one place keeps the UI, the validation, the
+  // summary and the payload from disagreeing about which path the user is on.
+  function effectiveSlackMode() {
+    return isSlackConnected() ? state.slackChannelMode : "webhook";
+  }
+
+  function applySlackChannelMode() {
+    const connected = isSlackConnected();
+    const channelMode = effectiveSlackMode() === "channel";
+    const show = (id, visible) => {
+      const el = document.getElementById(id);
+      if (el) el.hidden = !visible;
+    };
+    show("slack-channel-block", channelMode);
+    show("slack-connect-prompt", !connected);
+    show("slack-webhook-block", !channelMode);
+  }
 
   // ===========================================================================
   // Step 1 context (generic vs template) UI toggle
@@ -288,6 +372,8 @@ document.addEventListener("DOMContentLoaded", function () {
     state.searchQuery = "";
     state.fromTemplate = false;
     state.templateId = "";
+    state.slackStoredChannel = "";
+    state.slackChannelMode = "channel";
 
     // Clear inputs
     [
@@ -297,10 +383,17 @@ document.addEventListener("DOMContentLoaded", function () {
       "email-to",
       "email-subject",
       "email-preamble",
+      "slack-webhook",
+      "slack-message",
     ].forEach((id) => {
       const el = document.getElementById(id);
       if (el) el.value = "";
     });
+    setSlackWebhookPlaceholder("");
+    syncSlackMode();
+
+    selectDefaultSlackChannel();
+    applySlackChannelMode();
 
     applyDestinationUI("url");
     applyContextUI(false);
@@ -410,6 +503,37 @@ document.addEventListener("DOMContentLoaded", function () {
     if (emailToEl) emailToEl.value = record.email_to || "";
     if (emailSubjectEl) emailSubjectEl.value = record.email_subject || "";
     if (emailPreambleEl) emailPreambleEl.value = record.email_preamble || "";
+    syncEmailMode();
+
+    // The stored webhook is never sent to the browser; a blank field keeps it on save.
+    const slackMessageEl = document.getElementById("slack-message");
+    if (slackMessageEl) slackMessageEl.value = record.slack_message || "";
+    if (record.slack_channel_id) {
+      state.slackChannelMode = "channel";
+      // Slack already refused this channel: offering it again would hide that, so the user picks anew.
+      // The empty option, not the reset default, so a save never moves the destination unnoticed.
+      if (!record.slack_channel_error) {
+        selectSlackChannel(
+          record.slack_channel_id,
+          record.slack_channel_name || "",
+        );
+      } else {
+        const slackChannelEl = document.getElementById("slack-channel");
+        if (slackChannelEl) slackChannelEl.value = "";
+      }
+    } else if (record.destination_type === "slack" && record.slack_seg1) {
+      // A webhook record must open on the webhook path even while a workspace is connected:
+      // it holds no channel id, and a dropdown defaulting to a channel would redirect it on the next save.
+      state.slackChannelMode = "webhook";
+      state.slackStoredChannel = [record.slack_seg1, record.slack_seg2]
+        .filter(Boolean)
+        .join("/");
+      setSlackWebhookPlaceholder(state.slackStoredChannel);
+    } else {
+      state.slackChannelMode = "channel";
+    }
+    applySlackChannelMode();
+    syncSlackMode();
   }
 
   /**
@@ -431,6 +555,210 @@ document.addEventListener("DOMContentLoaded", function () {
     applyVariant(variant || "default");
     // Recipient (#email-to) intentionally left blank — user enters their recipient.
   }
+
+  // ===========================================================================
+  // Email message mode (Preset / Custom)
+  // ===========================================================================
+
+  const emailModeBtns = document.querySelectorAll(".email-mode-btn");
+
+  function emailPresetPreamble() {
+    return window.anyapiTplPresets?.email?.default?.preamble;
+  }
+
+  // Normalise line endings so a saved CRLF body still matches the preset.
+  function normaliseBody(text) {
+    return String(text || "")
+      .replace(/\r\n/g, "\n")
+      .trim();
+  }
+
+  // The mode is not stored; derive it from the message itself.
+  function syncEmailMode() {
+    if (!emailModeBtns.length) return;
+    const preamble = emailPresetPreamble();
+    const current = document.getElementById("email-preamble")?.value;
+    const isPreset =
+      preamble != null && normaliseBody(current) === normaliseBody(preamble);
+    emailModeBtns.forEach((b) =>
+      b.classList.toggle(
+        "active",
+        b.dataset.variant === (isPreset ? "default" : "custom"),
+      ),
+    );
+  }
+
+  // A mode click owns the Intro Message only — never the name or subject.
+  emailModeBtns.forEach((btn) => {
+    btn.addEventListener("click", function () {
+      const preambleEl = document.getElementById("email-preamble");
+      if (!preambleEl) return;
+      if (this.dataset.variant === "default") {
+        const preamble = emailPresetPreamble();
+        if (preamble == null) return;
+        preambleEl.value = preamble;
+      } else {
+        preambleEl.value = "";
+      }
+      emailModeBtns.forEach((b) => b.classList.toggle("active", b === this));
+    });
+  });
+
+  // ===========================================================================
+  // Slack webhook + message mode (Preset / Custom)
+  // ===========================================================================
+
+  const slackModeBtns = document.querySelectorAll(".slack-mode-btn");
+  const slackWebhookEl = document.getElementById("slack-webhook");
+  const slackDefaultPlaceholder = slackWebhookEl?.placeholder || "";
+
+  // Edit mode shows only host plus the first two path segments, never the stored webhook.
+  function setSlackWebhookPlaceholder(channel) {
+    if (!slackWebhookEl) return;
+    slackWebhookEl.placeholder = channel
+      ? `https://hooks.slack.com/${channel}/***`
+      : slackDefaultPlaceholder;
+
+    const isEdit = !!channel;
+    const toggle = (id, show) => {
+      const el = document.getElementById(id);
+      if (el) el.hidden = !show;
+    };
+    toggle("slack-webhook-required-mark", !isEdit);
+    toggle("slack-webhook-help-new", !isEdit);
+    toggle("slack-webhook-help-edit", isEdit);
+    const current = document.getElementById("slack-webhook-current");
+    if (current) {
+      current.textContent = isEdit ? `hooks.slack.com/${channel}/***` : "";
+    }
+  }
+
+  // The mode is not stored; an empty message is the preset, anything else is custom.
+  function syncSlackMode() {
+    if (!slackModeBtns.length) return;
+    const isPreset = !normaliseBody(
+      document.getElementById("slack-message")?.value,
+    );
+    slackModeBtns.forEach((b) =>
+      b.classList.toggle(
+        "active",
+        b.dataset.slackMode === (isPreset ? "preset" : "custom"),
+      ),
+    );
+    const wrap = document.getElementById("slack-message-wrap");
+    if (wrap) wrap.hidden = isPreset;
+  }
+
+  // Selects a channel by id, adding an option for it when the cached list lacks it so an edit keeps its destination.
+  function selectSlackChannel(id, name) {
+    const select = document.getElementById("slack-channel");
+    if (!select) return;
+    const exists = Array.from(select.options).some((o) => o.value === id);
+    if (!exists) {
+      const opt = document.createElement("option");
+      opt.value = id;
+      opt.dataset.channelName = name;
+      opt.textContent = "#" + name;
+      select.appendChild(opt);
+    }
+    select.value = id;
+  }
+
+  // No link leads back to the channel path: going back would have to decide what happens to a webhook
+  // already typed, and that decision has not been made. Reopening the wizard resets the mode.
+  ["slack-use-webhook", "slack-use-webhook-2"].forEach((id) => {
+    document.getElementById(id)?.addEventListener("click", function (e) {
+      e.preventDefault();
+      state.slackChannelMode = "webhook";
+      applySlackChannelMode();
+      document.getElementById("slack-webhook")?.focus();
+    });
+  });
+
+  const slackRefreshBtn = document.getElementById("slack-channel-refresh");
+  function showSlackChannelsEmpty() {
+    showError(
+      "slack-channel-error",
+      cfg.i18n?.slack_channels_empty ||
+        "No channels loaded. Use the refresh button to load the list again.",
+    );
+  }
+
+  // Both the ↻ button and the automatic first load go through here, so the two paths cannot
+  // drift apart. Returns the number of channel options in the list afterwards, or -1 when the
+  // request failed, so a caller can tell "could not reach Slack" from "Slack has nothing to offer".
+  async function refreshSlackChannels() {
+    const select = document.getElementById("slack-channel");
+    if (!select) return -1;
+    showError("slack-channel-error", "");
+
+    const fd = new FormData();
+    fd.append("action", "anyapi_slack_wizard_channels");
+    fd.append("nonce", cfg.nonce);
+
+    try {
+      const res = await fetch(cfg.ajax_url, { method: "POST", body: fd });
+      const data = await res.json();
+      if (!data.success) {
+        throw new Error(data.data?.message || "");
+      }
+      const keep = select.value;
+      const keepName = select.selectedOptions[0]?.dataset.channelName || "";
+      // The server-rendered empty option stays first so a reset always has an empty value to land on.
+      Array.from(select.options).forEach((o) => {
+        if (o.value !== "") o.remove();
+      });
+      (data.data.channels || []).forEach((ch) => {
+        const opt = document.createElement("option");
+        opt.value = ch.id;
+        opt.dataset.channelName = ch.name;
+        opt.textContent = "#" + ch.name;
+        select.appendChild(opt);
+      });
+      // A record's own channel may be missing from the new list (archived, made private, past the page cap);
+      // it is re-inserted so the refresh never silently drops the destination the record already uses.
+      if (keep !== "" && !Array.from(select.options).some((o) => o.value === keep)) {
+        const kept = document.createElement("option");
+        kept.value = keep;
+        kept.dataset.channelName = keepName;
+        kept.textContent = "#" + keepName;
+        select.appendChild(kept);
+      }
+      select.value = keep;
+      if (select.value !== keep) select.value = "";
+      return Array.from(select.options).filter((o) => o.value !== "").length;
+    } catch (err) {
+      showError(
+        "slack-channel-error",
+        err?.message ||
+          cfg.i18n?.slack_channels_failed ||
+          "The channel list could not be loaded. Please try again in a minute.",
+      );
+      return -1;
+    }
+  }
+
+  slackRefreshBtn?.addEventListener("click", async function () {
+    slackRefreshBtn.disabled = true;
+    try {
+      if (0 === (await refreshSlackChannels())) showSlackChannelsEmpty();
+    } finally {
+      slackRefreshBtn.disabled = false;
+    }
+  });
+
+  // A mode click owns the message field only — never the name or the webhook.
+  slackModeBtns.forEach((btn) => {
+    btn.addEventListener("click", function () {
+      const messageEl = document.getElementById("slack-message");
+      if (!messageEl) return;
+      if (this.dataset.slackMode === "preset") messageEl.value = "";
+      slackModeBtns.forEach((b) => b.classList.toggle("active", b === this));
+      const wrap = document.getElementById("slack-message-wrap");
+      if (wrap) wrap.hidden = this.dataset.slackMode === "preset";
+      if (this.dataset.slackMode === "custom") messageEl.focus();
+    });
+  });
 
   // ===========================================================================
   // Step navigation
@@ -490,6 +818,53 @@ document.addEventListener("DOMContentLoaded", function () {
 
   function validateStep(step) {
     clearErrors();
+
+    if (step === 1 && state.destinationType === "sheets") {
+      return isGoogleConnected();
+    }
+
+    if (step === 1 && state.destinationType === "slack") {
+      if (effectiveSlackMode() === "channel") {
+        if (!document.getElementById("slack-channel")?.value) {
+          showError(
+            "slack-channel-error",
+            cfg.i18n?.slack_channel_required || "Choose a Slack channel.",
+          );
+          return false;
+        }
+        return true;
+      }
+      const webhook = (
+        document.getElementById("slack-webhook")?.value || ""
+      ).trim();
+      if (!webhook) {
+        if (state.slackStoredChannel) return true;
+        showError(
+          "slack-webhook-error",
+          cfg.i18n?.slack_webhook_required || "Enter the Slack webhook URL.",
+        );
+        return false;
+      }
+      // Keep in step with the Slack webhook check in OrderIntegrationHandler::ajaxSave.
+      let host = "";
+      let scheme = "";
+      try {
+        const parsed = new URL(webhook);
+        host = parsed.hostname.toLowerCase();
+        scheme = parsed.protocol.toLowerCase();
+      } catch {
+        host = "";
+      }
+      if (scheme !== "https:" || host !== "hooks.slack.com") {
+        showError(
+          "slack-webhook-error",
+          cfg.i18n?.slack_webhook_invalid ||
+            "That is not a Slack webhook URL. It should start with https://hooks.slack.com/",
+        );
+        return false;
+      }
+      return true;
+    }
 
     if (step === 1 && state.destinationType === "email") {
       const emailTo = (document.getElementById("email-to")?.value || "").trim();
@@ -580,7 +955,8 @@ document.addEventListener("DOMContentLoaded", function () {
     }
 
     if (step === 3) {
-      if (state.destinationType === "email") return true;
+      if (["email", "sheets", "slack"].includes(state.destinationType))
+        return true;
       if (state.filterMode === "expert" && expertTextarea?.value.trim()) {
         try {
           JSON.parse(expertTextarea.value.trim());
@@ -604,7 +980,7 @@ document.addEventListener("DOMContentLoaded", function () {
   document.querySelectorAll(".action-tile").forEach((tile) => {
     tile.addEventListener("click", function () {
       if (this.dataset.locked === "1") {
-        openUpgradeModal(cfg.i18n?.trigger_locked);
+        openUpgradeModal("trigger");
         return;
       }
       document
@@ -628,7 +1004,7 @@ document.addEventListener("DOMContentLoaded", function () {
   filterModeBtns?.forEach((btn) => {
     btn.addEventListener("click", function () {
       if (this.dataset.locked === "1") {
-        openUpgradeModal(cfg.i18n?.filter_locked);
+        openUpgradeModal("json_filter");
         return;
       }
       filterModeBtns.forEach((b) => b.classList.remove("active"));
@@ -961,15 +1337,22 @@ document.addEventListener("DOMContentLoaded", function () {
     set("summary-trigger", trigger);
 
     const isEmail = state.destinationType === "email";
+    const isSheets = state.destinationType === "sheets";
+    const isSlack = state.destinationType === "slack";
+    const isUrl = !isEmail && !isSheets && !isSlack;
 
     ["summary-url", "summary-key", "summary-mode", "summary-fields"].forEach(
       (id) => {
         const card = document.getElementById(id)?.closest(".summary-card");
-        if (card) card.hidden = isEmail;
+        if (card) card.hidden = !isUrl;
       },
     );
     show("summary-to-card", isEmail);
     show("summary-subject-card", isEmail);
+    show("summary-sheet-card", isSheets);
+    show("summary-columns-card", isSheets);
+    show("summary-channel-card", isSlack);
+    show("summary-message-card", isSlack);
 
     if (isEmail) {
       set("summary-to", document.getElementById("email-to")?.value || "—");
@@ -977,6 +1360,94 @@ document.addEventListener("DOMContentLoaded", function () {
         "summary-subject",
         document.getElementById("email-subject")?.value || "—",
       );
+    } else if (isSlack && effectiveSlackMode() === "channel") {
+      const picked = document.getElementById("slack-channel");
+      const pickedName =
+        picked?.selectedOptions[0]?.dataset.channelName || "";
+      set("summary-channel", pickedName ? "#" + pickedName : "—");
+      set("summary-channel-sub", "");
+      const isCustom =
+        document.querySelector(".slack-mode-btn.active")?.dataset.slackMode ===
+        "custom";
+      set(
+        "summary-message",
+        isCustom
+          ? listText("slack_msg_custom", "Custom message")
+          : listText("slack_msg_preset", "Order summary card"),
+      );
+      set(
+        "summary-message-sub",
+        isCustom
+          ? ""
+          : listText(
+              "slack_msg_sub",
+              "Order · Customer · Items · Total · Status",
+            ),
+      );
+    } else if (isSlack) {
+      // Host plus the first two path segments only; the rest of the webhook is a credential.
+      const typed = (
+        document.getElementById("slack-webhook")?.value || ""
+      ).trim();
+      let channel = state.slackStoredChannel || "";
+      if (typed) {
+        try {
+          channel = new URL(typed).pathname
+            .split("/")
+            .filter(Boolean)
+            .slice(0, 2)
+            .join("/");
+        } catch {
+          channel = "";
+        }
+      }
+      const segs = channel.split("/").filter(Boolean).join(" / ");
+      set("summary-channel", "hooks.slack.com");
+      set(
+        "summary-channel-sub",
+        segs
+          ? listText(
+              "slack_channel_sub",
+              "%s · the channel this webhook posts to",
+            ).replace("%s", segs)
+          : "",
+      );
+      const isCustom =
+        document.querySelector(".slack-mode-btn.active")?.dataset.slackMode ===
+        "custom";
+      set(
+        "summary-message",
+        isCustom
+          ? listText("slack_msg_custom", "Custom message")
+          : listText("slack_msg_preset", "Order summary card"),
+      );
+      set(
+        "summary-message-sub",
+        isCustom
+          ? ""
+          : listText(
+              "slack_msg_sub",
+              "Order · Customer · Items · Total · Status",
+            ),
+      );
+    } else if (isSheets) {
+      const panel = document.getElementById("dest-sheets-fields");
+      const sheetEl = document.getElementById("summary-sheet");
+      const sheetUrl = panel?.dataset.sheetUrl || "";
+      if (sheetEl) {
+        sheetEl.textContent = "";
+        if (sheetUrl) {
+          const link = document.createElement("a");
+          link.href = sheetUrl;
+          link.target = "_blank";
+          link.rel = "noopener noreferrer";
+          link.textContent = panel.dataset.sheetName || sheetUrl;
+          sheetEl.appendChild(link);
+        } else {
+          sheetEl.textContent = panel?.dataset.sheetPending || "—";
+        }
+      }
+      set("summary-columns", panel?.dataset.columns || "—");
     } else {
       const keyId = document.getElementById("api-key-select")?.value || "";
       const keyName = getKeyName(keyId);
@@ -1048,6 +1519,21 @@ document.addEventListener("DOMContentLoaded", function () {
       "email_preamble",
       document.getElementById("email-preamble")?.value || "",
     );
+    const onChannelPath =
+      state.destinationType === "slack" && effectiveSlackMode() === "channel";
+    const pickedOption = onChannelPath
+      ? document.getElementById("slack-channel")?.selectedOptions[0]
+      : null;
+    fd.append(
+      "slack_webhook",
+      onChannelPath ? "" : document.getElementById("slack-webhook")?.value || "",
+    );
+    fd.append("slack_channel_id", pickedOption?.value || "");
+    fd.append("slack_channel_name", pickedOption?.dataset.channelName || "");
+    fd.append(
+      "slack_message",
+      document.getElementById("slack-message")?.value || "",
+    );
     fd.append("created_via", state.fromTemplate ? "template" : "manual");
 
     try {
@@ -1058,6 +1544,7 @@ document.addEventListener("DOMContentLoaded", function () {
         const record = data.data.record;
         state.integrationId = record.id;
         upsertRow(record);
+        applyPaused(data.data.paused);
         showSaveStatus(
           "success",
           cfg.i18n?.save_success || "Integration saved!",
@@ -1071,7 +1558,7 @@ document.addEventListener("DOMContentLoaded", function () {
         }, 1800);
       } else {
         if (data.data?.gate) {
-          openUpgradeModal(data.data.message);
+          openUpgradeModal(data.data.gate, data.data.message);
         } else {
           showSaveStatus("error", data.data?.message || cfg.i18n?.save_error);
         }
@@ -1117,6 +1604,7 @@ document.addEventListener("DOMContentLoaded", function () {
       if (data.success) {
         const row = tbody.querySelector(`tr[data-id="${id}"]`);
         row?.classList.toggle("is-inactive", !active);
+        applyPaused(data.data?.paused);
       } else {
         input.checked = !active; // revert
       }
@@ -1179,6 +1667,7 @@ document.addEventListener("DOMContentLoaded", function () {
       const data = await res.json();
       if (data.success) {
         removeRow(id);
+        applyPaused(data.data?.paused);
       }
     } catch {
       /* silent */
@@ -1189,6 +1678,156 @@ document.addEventListener("DOMContentLoaded", function () {
   // List DOM helpers
   // ===========================================================================
 
+  // ── List row helpers (server data from cfg.list) ──────────────────────────
+
+  function listText(key, fallback) {
+    return cfg.i18n?.[key] || fallback;
+  }
+
+  function triggerLabel(slug) {
+    return cfg.list?.trigger_labels?.[slug] || slug;
+  }
+
+  function triggerDetail(slug) {
+    const desc = cfg.list?.trigger_descs?.[slug] || "";
+    return desc ? `${triggerLabel(slug)} — ${desc}` : triggerLabel(slug);
+  }
+
+  function sheetEndpointHtml() {
+    const title = escHtml(cfg.list?.sheet_title || "");
+    const url = cfg.list?.sheet_url || "";
+    return url
+      ? `<a href="${escHtml(url)}" target="_blank" rel="noopener noreferrer">${title} ↗</a>`
+      : title;
+  }
+
+  function sheetDetailHtml() {
+    const url = cfg.list?.sheet_url || "";
+    const open = url
+      ? ` · <a href="${escHtml(url)}" target="_blank" rel="noopener noreferrer">${escHtml(listText("list_open", "Open"))} ↗</a>`
+      : "";
+    return `
+        <div class="oi-detail-item">
+          <span class="oi-detail-item__label">${escHtml(listText("list_sheet_label", "Spreadsheet"))}</span>
+          <span class="oi-detail-item__value">${escHtml(cfg.list?.sheet_title || "")} · ${escHtml(listText("list_tab", "tab"))} "${escHtml(cfg.list?.tab_title || "")}"${open}</span>
+        </div>
+        <div class="oi-detail-item oi-detail-full">
+          <span class="oi-detail-item__label">${escHtml(listText("list_columns_label", "Columns"))}</span>
+          <span class="oi-detail-item__value">${escHtml((cfg.list?.columns || []).join(", "))}</span>
+        </div>`;
+  }
+
+  function slackDetailHtml(record) {
+    const segs = [record.slack_seg1, record.slack_seg2]
+      .filter(Boolean)
+      .join(" / ");
+    const channel = "hooks.slack.com" + (segs ? ` · ${segs}` : "");
+    const message = record.slack_custom
+      ? listText("slack_msg_custom", "Custom message")
+      : listText("slack_msg_preset", "Order summary card");
+    return `
+        <div class="oi-detail-item">
+          <span class="oi-detail-item__label">${escHtml(listText("list_channel", "Channel"))}</span>
+          <span class="oi-detail-item__value">${escHtml(channel)}</span>
+        </div>
+        <div class="oi-detail-item">
+          <span class="oi-detail-item__label">${escHtml(listText("list_message", "Message"))}</span>
+          <span class="oi-detail-item__value">${escHtml(message)}</span>
+        </div>`;
+  }
+
+  // ── Over-limit (paused) rows ──────────────────────────────────────────────
+
+  let paused = {
+    ids: (cfg.paused?.ids || []).map(Number),
+    types: cfg.paused?.types || {},
+    copy: cfg.paused?.copy || {},
+    notices: cfg.paused?.notices || {},
+    reasons: cfg.paused?.reasons || {},
+  };
+  const noticesEl = document.getElementById("oi-notices");
+
+  function isPaused(id) {
+    return paused.ids.includes(Number(id));
+  }
+
+  // A per-integration reason takes precedence over the type's quota copy, as on the server.
+  function pausedBadgeHtml(id) {
+    const badge = paused.reasons?.[id]?.badge ?? paused.copy.badge;
+    return `<span class="oi-paused-badge">${escHtml(badge)}</span>`;
+  }
+
+  function pausedDetailHtml(id) {
+    const reason = paused.reasons?.[id];
+    const row = paused.copy.type?.[paused.types[id]] || {};
+    const why = reason?.why_body ?? row.why_body;
+    const run = reason?.run_body ?? row.run_body;
+    return `
+          <div class="oi-detail-item oi-detail-full oi-detail-paused">
+            <span class="oi-detail-item__label">${escHtml(paused.copy.why_title)}</span>
+            <span class="oi-detail-item__value">${escHtml(why)}</span>
+          </div>
+          <div class="oi-detail-item oi-detail-full oi-detail-paused">
+            <span class="oi-detail-item__label">${escHtml(paused.copy.run_title)}</span>
+            <span class="oi-detail-item__value">${escHtml(run)}</span>
+          </div>`;
+  }
+
+  function noticesHtml(resumed) {
+    let html = "";
+    Object.entries(paused.notices).forEach(([key, text]) => {
+      const link =
+        key === "slack_connection"
+          ? ""
+          : `
+      <a class="oi-notice__link" href="${escHtml(paused.copy.link_url)}" target="_blank" rel="noopener">${escHtml(paused.copy.link_label)}</a>`;
+      html += `<div class="oi-notice oi-notice--paused">
+      <p class="oi-notice__text">${escHtml(text)}</p>${link}
+    </div>`;
+    });
+    Object.values(resumed || {}).forEach((text) => {
+      html += `<div class="oi-notice oi-notice--resumed">
+      <p class="oi-notice__text">${escHtml(text)}</p>
+    </div>`;
+    });
+    return html;
+  }
+
+  // Re-apply the server's over-limit set to every row and the page notices.
+  function applyPaused(next) {
+    if (!next) return;
+    paused = {
+      ids: (next.ids || []).map(Number),
+      types: next.types || {},
+      copy: next.copy || {},
+      notices: next.notices || {},
+      reasons: next.reasons || {},
+    };
+
+    tbody?.querySelectorAll("tr.oi-row").forEach((tr) => {
+      const id = tr.dataset.id;
+      const detail = document.getElementById(`oi-detail-${id}`);
+      tr.querySelectorAll(".oi-paused-badge").forEach((el) => el.remove());
+      detail
+        ?.querySelectorAll(".oi-detail-paused")
+        .forEach((el) => el.remove());
+
+      const over = isPaused(id);
+      tr.classList.toggle("is-paused", over);
+      if (over) {
+        tr.querySelector(".oi-col-name")?.insertAdjacentHTML(
+          "beforeend",
+          pausedBadgeHtml(id),
+        );
+        detail
+          ?.querySelector(".oi-detail-grid")
+          ?.insertAdjacentHTML("afterbegin", pausedDetailHtml(id));
+      }
+    });
+
+    if (noticesEl) noticesEl.innerHTML = noticesHtml(next.resumed);
+  }
+
   /**
    * Insert or update a row in the integration table.
    * record = safeRecord from PHP: { id, name, api_url, api_key_id, trigger, filter_mode, status }
@@ -1198,28 +1837,35 @@ document.addEventListener("DOMContentLoaded", function () {
     const existingDetail = document.getElementById(`oi-detail-${record.id}`);
     const keyName = getKeyName(record.api_key_id);
     const keyType = getKeyType(record.api_key_id);
-    const isActive = record.status === "active";
+    const isActive = (record.status ?? "active") === "active";
     const isEmail = record.destination_type === "email";
+    const isSheets = record.destination_type === "sheets";
+    const isSlack = record.destination_type === "slack";
     const filterMode = record.filter_mode || "basic";
 
     const tr = document.createElement("tr");
     tr.dataset.id = record.id;
-    tr.className = `oi-row ${isActive ? "" : "is-inactive"}`;
+    tr.className = `oi-row ${isActive ? "" : "is-inactive"}${isPaused(record.id) ? " is-paused" : ""}`;
     tr.innerHTML = `
       <td class="oi-col-name">
         <strong>${escHtml(record.name || "Integration #" + record.id)}</strong>
         ${record.created_via === "template" ? `<span class="oi-source-badge">🧩 ${cfg.i18n?.badge_template || "Template"}</span>` : ""}
+        ${isPaused(record.id) ? pausedBadgeHtml(record.id) : ""}
       </td>
-      <td>${escHtml(record.trigger)}</td>
+      <td>${escHtml(triggerLabel(record.trigger))}</td>
       <td>${keyName ? `<span class="oi-key-badge">🔑 ${escHtml(keyName)}</span>` : "—"}</td>
       <td class="oi-col-url">${
         isEmail
           ? `✉️ ${escHtml(record.email_to || "")}`
-          : `<code title="${escHtml(record.api_url)}">${escHtml(record.api_url.length > 40 ? record.api_url.slice(0, 40) + "…" : record.api_url)}</code>`
+          : isSheets
+            ? `📊 ${sheetEndpointHtml()}`
+            : isSlack
+              ? `💬 ${escHtml(listText("list_slack_channel", "Slack channel"))}`
+              : `<code title="${escHtml(record.api_url)}">${escHtml(record.api_url.length > 40 ? record.api_url.slice(0, 40) + "…" : record.api_url)}</code>`
       }</td>
-      <td>${escHtml(filterMode.charAt(0).toUpperCase() + filterMode.slice(1))}</td>
+      <td>${isEmail || isSheets || isSlack ? "—" : escHtml(filterMode.charAt(0).toUpperCase() + filterMode.slice(1))}</td>
       <td>
-        <label class="oi-toggle">
+        <label class="oi-toggle" title="${escHtml(cfg.i18n?.toggle_title || "Toggle active")}">
           <input type="checkbox" class="oi-toggle__input js-toggle-integration" data-id="${record.id}" ${isActive ? "checked" : ""}>
           <span class="oi-toggle__track"></span>
         </label>
@@ -1235,6 +1881,8 @@ document.addEventListener("DOMContentLoaded", function () {
     detailTr.id = `oi-detail-${record.id}`;
     detailTr.innerHTML = buildDetailRowHtml(record, {
       isEmail,
+      isSheets,
+      isSlack,
       filterMode,
       keyName,
       keyType,
@@ -1256,18 +1904,28 @@ document.addEventListener("DOMContentLoaded", function () {
 
   function buildDetailRowHtml(
     record,
-    { isEmail, filterMode, keyName, keyType },
+    { isEmail, isSheets, isSlack, filterMode, keyName, keyType },
   ) {
     const methodAuth = isEmail
       ? "✉️ Email delivery (no HTTP method, no auth)"
-      : `<span class="oi-method-inline">${escHtml(record.http_method || "POST")}</span> ${
-          keyName
-            ? `${escHtml(keyName)} (${escHtml(keyType)})`
-            : "No authentication"
-        }`;
+      : isSheets
+        ? `📊 ${escHtml(listText("list_sheet_method", "Spreadsheet append (no HTTP method, no auth)"))}`
+        : isSlack
+          ? `💬 ${escHtml(listText("list_slack_method", "Slack webhook (POST, credential in the URL)"))}`
+          : `<span class="oi-method-inline">${escHtml(record.http_method || "POST")}</span> ${
+              keyName
+                ? `${escHtml(keyName)} (${escHtml(keyType)})`
+                : "No authentication"
+            }`;
 
     let filterContent = "";
-    if (filterMode === "basic") {
+    if (isSheets) {
+      filterContent = `<span class="oi-detail-item__value">${escHtml(listText("list_filter_sheets", "Fixed columns — the JSON filter does not apply."))}</span>`;
+    } else if (isSlack) {
+      filterContent = `<span class="oi-detail-item__value">${escHtml(listText("list_filter_slack", "The JSON filter does not apply to Slack — the message is what gets sent."))}</span>`;
+    } else if (isEmail) {
+      filterContent = `<span class="oi-detail-item__value">${escHtml(listText("list_filter_email", "The JSON filter does not apply to email — the message body is what gets sent."))}</span>`;
+    } else if (filterMode === "basic") {
       filterContent = record.payload
         ? `<pre>${escHtml(record.payload)}</pre>`
         : `<span class="oi-detail-item__value">No custom payload — the full WooCommerce order data is sent.</span>`;
@@ -1291,7 +1949,11 @@ document.addEventListener("DOMContentLoaded", function () {
           <span class="oi-detail-item__label">Intro</span>
           <span class="oi-detail-item__value">${escHtml(record.email_preamble || "")}</span>
         </div>`
-      : `
+      : isSheets
+        ? sheetDetailHtml()
+        : isSlack
+          ? slackDetailHtml(record)
+          : `
         <div class="oi-detail-item oi-detail-full">
           <span class="oi-detail-item__label">Full endpoint</span>
           <span class="oi-detail-item__value">${escHtml(record.api_url || "")}</span>
@@ -1300,9 +1962,10 @@ document.addEventListener("DOMContentLoaded", function () {
     return `
       <td class="oi-detail-cell" colspan="7">
         <div class="oi-detail-grid">
+          ${isPaused(record.id) ? pausedDetailHtml(record.id) : ""}
           <div class="oi-detail-item">
             <span class="oi-detail-item__label">Trigger</span>
-            <span class="oi-detail-item__value">${escHtml(record.trigger)}</span>
+            <span class="oi-detail-item__value">${escHtml(triggerDetail(record.trigger))}</span>
           </div>
           <div class="oi-detail-item">
             <span class="oi-detail-item__label">Method / Authentication</span>
@@ -1358,9 +2021,39 @@ document.addEventListener("DOMContentLoaded", function () {
   const modalCloseBtn = upgradeModal?.querySelector(".upgrade-modal__close");
   const modalBackdrop = upgradeModal?.querySelector(".upgrade-modal__backdrop");
 
-  function openUpgradeModal(reason, primary) {
+  const upgradeCases = window.anyapiUpgrade?.cases || {};
+
+  function fillPlanColumn(selector, column) {
+    const col = upgradeModal.querySelector(selector);
+    if (!col) return;
+    const keys = col.querySelector(".modal-plan__keys");
+    const rest = col.querySelector(".modal-plan__rest");
+    if (keys) {
+      keys.replaceChildren();
+      (Array.isArray(column?.headline) ? column.headline : []).forEach(
+        (item) => {
+          const li = document.createElement("li");
+          li.className = "modal-plan__key";
+          li.textContent = item;
+          keys.appendChild(li);
+        },
+      );
+    }
+    if (rest) rest.textContent = column?.rest || "";
+  }
+
+  function openUpgradeModal(caseKey, overrideMessage, primary) {
     if (!upgradeModal) return;
-    if (modalBody) modalBody.textContent = reason || "";
+
+    const upgradeCase = Object.prototype.hasOwnProperty.call(
+      upgradeCases,
+      caseKey,
+    )
+      ? upgradeCases[caseKey]
+      : null;
+
+    if (modalBody)
+      modalBody.textContent = overrideMessage || upgradeCase?.lede || "";
 
     const titleEl = document.getElementById("modal-title");
     const primaryWrap = document.getElementById("modal-primary-action");
@@ -1368,8 +2061,15 @@ document.addEventListener("DOMContentLoaded", function () {
 
     if (titleEl) {
       titleEl.textContent =
-        primary?.title || titleEl.dataset.defaultTitle || titleEl.textContent;
+        upgradeCase?.title ||
+        titleEl.dataset.defaultTitle ||
+        titleEl.textContent;
     }
+
+    // Unknown case leaves both columns empty rather than showing another case's numbers.
+    fillPlanColumn(".modal-plan--current", upgradeCase?.current);
+    fillPlanColumn(".modal-plan--highlight", upgradeCase?.lite);
+
     if (primaryWrap && primaryLink) {
       if (primary?.url) {
         primaryLink.href = primary.url;
@@ -1411,5 +2111,12 @@ document.addEventListener("DOMContentLoaded", function () {
   document.addEventListener("anyapi:open-template", function (e) {
     if (!e.detail) return;
     applyTemplatePreset(e.detail.tplId, e.detail.variant || "default");
+    syncEmailMode();
+  });
+
+  // Upgrade modal requests from other bundles (templates, API keys).
+  document.addEventListener("anyapi:upgrade", function (e) {
+    if (!e.detail) return;
+    openUpgradeModal(e.detail.case, e.detail.message);
   });
 });

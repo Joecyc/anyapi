@@ -11,10 +11,25 @@
 if ( ! defined( 'ABSPATH' ) ) exit;
 
 $plan             = \Anyapi\PlanHelper::currentPlan();
-$limits           = \Anyapi\PlanHelper::currentLimits();
+$limits           = \Anyapi\PlanDefaults::limits();
 $is_free          = ( $plan === 'starter' );
 $json_locked      = ! $limits['json_filter'];
+$email_custom     = ! empty( $limits['email_custom_body'] );
+$slack_custom     = ! empty( $limits['slack_custom_body'] );
 $upgrade_url      = esc_url( $limits['upgrade_url'] );
+
+$g_status         = \Anyapi\Controller\GoogleConnect::status();
+$g_connected      = ! empty( $g_status['connected'] );
+$g_sheet_url      = (string) get_option( \Anyapi\Controller\GoogleConnect::OPT_SHEET_URL, '' );
+$g_settings       = admin_url( 'admin.php?page=anyapi_settings#anyapi-google-connection' );
+$g_columns        = \Anyapi\Controller\GoogleSheets::HEADERS;
+
+$sl_status        = \Anyapi\Controller\SlackConnect::status();
+$sl_connected     = ! empty( $sl_status['connected'] );
+$sl_workspace     = (string) ( $sl_status['team_name'] ?? '' );
+$sl_channels      = \Anyapi\Controller\SlackConnect::cachedChannels();
+$sl_default       = \Anyapi\Controller\SlackConnect::defaultChannel();
+$sl_settings      = admin_url( 'admin.php?page=anyapi_settings#anyapi-slack-connection' );
 
 $used_keys        = \Anyapi\PlanHelper::usedApiKeys();
 $key_limit        = $limits['api_keys_limit'];
@@ -131,23 +146,22 @@ $all_triggers = array(
           <h2><?php esc_html_e( 'API Endpoint & Authentication', 'anyapi' ); ?></h2>
           <p class="description"><?php esc_html_e( 'Set up your API endpoint, authentication, and base payload.', 'anyapi' ); ?></p>
         </div>
-        <div class="panel-header js-template-ctx" hidden>
+        <div class="panel-header js-template-ctx" id="tpl-header-email" hidden>
           <h2><?php esc_html_e( 'Email Notification Setup', 'anyapi' ); ?></h2>
-          <p class="description"><?php esc_html_e( 'Pick a preset and set the recipient — the message already includes the full order summary.', 'anyapi' ); ?></p>
+          <p class="description"><?php
+            echo $email_custom
+              ? esc_html__( 'Start from the preset, or write the whole message yourself.', 'anyapi' )
+              : esc_html__( 'Pick a preset and set the recipient — the message already includes the full order summary.', 'anyapi' );
+          ?></p>
+        </div>
+        <div class="panel-header js-template-ctx" id="tpl-header-sheets" hidden>
+          <h2><?php esc_html_e( 'Spreadsheet', 'anyapi' ); ?></h2>
+          <p class="description"><?php esc_html_e( 'Orders will be appended to your connected spreadsheet.', 'anyapi' ); ?></p>
         </div>
 
-        <!-- Destination type -->
-        <div class="form-group js-generic-ctx">
-          <label><?php esc_html_e( 'Destination Type', 'anyapi' ); ?></label>
-          <div class="dest-selector">
-            <button class="dest-btn active" data-dest="url" type="button">
-              <span class="mode-icon">🔗</span><span class="mode-label"><?php esc_html_e( 'URL / API', 'anyapi' ); ?></span>
-            </button>
-            <button class="dest-btn<?php echo $is_free ? ' is-locked' : ''; ?>" data-dest="email"
-                    data-locked="<?php echo $is_free ? '1' : '0'; ?>" type="button">
-              <span class="mode-icon">✉️</span><span class="mode-label"><?php esc_html_e( 'Email', 'anyapi' ); ?><?php if ( $is_free ) echo ' <span class="mode-lock-badge">Template</span>'; ?></span>
-            </button>
-          </div>
+        <div class="panel-header js-template-ctx" id="tpl-header-slack" hidden>
+          <h2><?php esc_html_e( '💬 Slack Notification Setup', 'anyapi' ); ?></h2>
+          <p class="description"><?php esc_html_e( 'Post a summary of every new order to a Slack channel.', 'anyapi' ); ?></p>
         </div>
 
         <!-- Integration name -->
@@ -208,11 +222,18 @@ $all_triggers = array(
               <?php esc_html_e( 'Create one →', 'anyapi' ); ?>
             </a>
           </p>
-          <?php elseif ( $key_limit_hit ) : ?>
+          <?php elseif ( $key_limit_hit && 'starter' === $plan ) : ?>
           <p class="limit-warning">
             🔒 <?php esc_html_e( 'API Key limit reached.', 'anyapi' ); ?>
             <a href="<?php echo esc_url( $upgrade_url ); ?>" target="_blank" rel="noopener">
               <?php esc_html_e( 'Upgrade to add more →', 'anyapi' ); ?>
+            </a>
+          </p>
+          <?php elseif ( $key_limit_hit ) : ?>
+          <p class="limit-warning">
+            <?php echo esc_html( \Anyapi\Controller\ApiKeyHandler::capNote( (int) $key_limit ) ); ?>
+            <a href="<?php echo esc_url( admin_url( 'admin.php?page=anyapi_apikey' ) ); ?>">
+              <?php esc_html_e( 'Manage API Keys →', 'anyapi' ); ?>
             </a>
           </p>
           <?php endif; ?>
@@ -232,6 +253,21 @@ $all_triggers = array(
         </div><!-- /#dest-url-fields -->
 
         <div id="dest-email-fields" hidden>
+          <?php if ( $email_custom ) : ?>
+          <div class="form-group">
+            <label id="email-mode-label"><?php esc_html_e( 'Message', 'anyapi' ); ?></label>
+            <div class="email-mode-selector" role="group" aria-labelledby="email-mode-label">
+              <button class="email-mode-btn active" data-variant="default" type="button">
+                <span class="mode-label"><?php esc_html_e( 'Preset', 'anyapi' ); ?></span>
+                <span class="mode-desc"><?php esc_html_e( 'Ready-made, includes the full order summary', 'anyapi' ); ?></span>
+              </button>
+              <button class="email-mode-btn" data-variant="custom" type="button">
+                <span class="mode-label"><?php esc_html_e( 'Custom', 'anyapi' ); ?></span>
+                <span class="mode-desc"><?php esc_html_e( 'Write your full custom message. Use {{variable}} placeholders.', 'anyapi' ); ?></span>
+              </button>
+            </div>
+          </div>
+          <?php endif; ?>
           <div class="form-group">
             <label for="email-to"><?php esc_html_e( 'Recipient Email', 'anyapi' ); ?> <span class="required">*</span></label>
             <input type="text" id="email-to" class="widefat"
@@ -251,10 +287,180 @@ $all_triggers = array(
             <label for="email-preamble"><?php esc_html_e( 'Intro Message (optional)', 'anyapi' ); ?></label>
             <textarea id="email-preamble" class="widefat code-textarea" rows="4"
               placeholder="<?php esc_attr_e( 'Your message. Use {{order_summary}} to insert order details.', 'anyapi' ); ?>"></textarea>
-            <p class="help-text js-generic-ctx"><?php esc_html_e( 'Use {{order_summary}} to insert the full order details (items, weight, dimensions, total), and {{order_id}} for the order number. Other placeholders are not replaced.', 'anyapi' ); ?></p>
-            <p class="help-text js-template-ctx" hidden><?php esc_html_e( '{{order_summary}} inserts the full order details (items, weight, dimensions, total). Write your intro around it or move it where you like.', 'anyapi' ); ?></p>
+            <p class="help-text js-generic-ctx"><?php
+              esc_html_e( 'Use {{order_summary}} to insert the full order details (items, weight, dimensions, total), and {{order_id}} for the order number.', 'anyapi' );
+              if ( $email_custom ) {
+                echo ' ' . esc_html__( 'Any {{variable}} from the order is available.', 'anyapi' );
+              }
+            ?></p>
+            <p class="help-text js-template-ctx" hidden><?php
+              esc_html_e( '{{order_summary}} inserts the full order details (items, weight, dimensions, total). Write your intro around it or move it where you like.', 'anyapi' );
+              if ( $email_custom ) {
+                echo ' ' . esc_html__( 'Any {{variable}} from the order is available.', 'anyapi' );
+              }
+            ?></p>
+            <?php if ( ! $email_custom ) : ?>
+            <div class="plan-inline-upgrade">
+              ✦ <?php esc_html_e( 'Want to write the whole message yourself?', 'anyapi' ); ?>&nbsp;
+              <a href="<?php echo esc_url( $upgrade_url ); ?>" target="_blank" rel="noopener" class="btn-inline-upgrade">
+                <?php esc_html_e( 'Lite lets you use any {{variable}} placeholder →', 'anyapi' ); ?>
+              </a>
+            </div>
+            <?php endif; ?>
           </div>
         </div><!-- /#dest-email-fields -->
+
+        <div id="dest-slack-fields" hidden
+             data-slack-connected="<?php echo $sl_connected ? '1' : '0'; ?>"
+             data-default-channel="<?php echo esc_attr( $sl_default['id'] ); ?>">
+
+          <div id="slack-channel-block"<?php echo $sl_connected ? '' : ' hidden'; ?>>
+            <div class="form-group">
+              <label for="slack-channel"><?php esc_html_e( 'Slack channel', 'anyapi' ); ?> <span class="required">*</span></label>
+              <div class="anyapi-channel-row">
+                <select id="slack-channel" class="widefat">
+                  <option value=""><?php esc_html_e( 'Choose a channel…', 'anyapi' ); ?></option>
+                  <?php foreach ( $sl_channels['channels'] as $channel ) : ?>
+                  <option value="<?php echo esc_attr( $channel['id'] ); ?>"
+                          data-channel-name="<?php echo esc_attr( $channel['name'] ); ?>"
+                          <?php selected( $channel['id'], $sl_default['id'] ); ?>>#<?php echo esc_html( $channel['name'] ); ?></option>
+                  <?php endforeach; ?>
+                </select>
+                <button type="button" id="slack-channel-refresh" class="oi-btn"
+                        title="<?php echo esc_attr__( 'Refresh channel list', 'anyapi' ); ?>">↻</button>
+              </div>
+              <p class="help-text" id="slack-channel-help">
+                <?php
+                if ( '' !== $sl_workspace ) {
+                  printf(
+                    /* translators: %s: the connected Slack workspace name. */
+                    esc_html__( 'Posting as AnyAPI to your %s workspace. Public channels only — AnyAPI does not need to be invited to the channel first.', 'anyapi' ),
+                    '<strong>' . esc_html( $sl_workspace ) . '</strong>'
+                  );
+                } else {
+                  esc_html_e( 'Posting as AnyAPI. Public channels only — AnyAPI does not need to be invited to the channel first.', 'anyapi' );
+                }
+                ?>
+              </p>
+              <?php if ( ! empty( $sl_channels['truncated'] ) ) : ?>
+              <p class="help-text"><?php esc_html_e( 'Showing the first channels only. Use the fallback below if the channel you want is missing.', 'anyapi' ); ?></p>
+              <?php endif; ?>
+              <div class="error-message" id="slack-channel-error"></div>
+              <p class="help-text">
+                <?php esc_html_e( "Can't install apps in your Slack workspace?", 'anyapi' ); ?>
+                <a href="#" id="slack-use-webhook"><?php esc_html_e( 'Paste a webhook URL instead →', 'anyapi' ); ?></a>
+              </p>
+            </div>
+          </div>
+
+          <div id="slack-connect-prompt"<?php echo $sl_connected ? ' hidden' : ''; ?>>
+            <div class="form-group">
+              <label><?php esc_html_e( 'Slack channel', 'anyapi' ); ?> <span class="required">*</span></label>
+              <div class="plan-inline-upgrade">
+                <span><?php esc_html_e( 'Connect your Slack workspace in Settings before you choose a channel.', 'anyapi' ); ?></span>
+                <a href="<?php echo esc_url( $sl_settings ); ?>" class="btn-inline-upgrade"><?php esc_html_e( 'Open Settings →', 'anyapi' ); ?></a>
+              </div>
+              <p class="help-text">
+                <?php esc_html_e( "Can't install apps in your Slack workspace?", 'anyapi' ); ?>
+                <a href="#" id="slack-use-webhook-2"><?php esc_html_e( 'Paste a webhook URL instead →', 'anyapi' ); ?></a>
+              </p>
+            </div>
+          </div>
+
+          <div id="slack-webhook-block"<?php echo $sl_connected ? ' hidden' : ''; ?>>
+          <div class="form-group">
+            <label for="slack-webhook"><?php esc_html_e( 'Slack Webhook URL', 'anyapi' ); ?> <span class="required" id="slack-webhook-required-mark">*</span></label>
+            <input type="text" id="slack-webhook" class="widefat" autocomplete="off" spellcheck="false"
+                   placeholder="https://hooks.slack.com/services/...">
+            <p class="help-text" id="slack-webhook-help-new">
+              <?php esc_html_e( 'In Slack: Settings & administration → Manage apps → Incoming Webhooks, add a webhook to the channel you want, then paste the URL here.', 'anyapi' ); ?>
+              <a href="https://api.slack.com/messaging/webhooks" target="_blank" rel="noopener noreferrer"><?php esc_html_e( 'How to create one ↗', 'anyapi' ); ?></a>
+            </p>
+            <p class="help-text" id="slack-webhook-help-edit" hidden>
+              <?php
+              printf(
+                /* translators: %s: the masked stored webhook, e.g. "hooks.slack.com/services/T0123/***" */
+                esc_html__( 'Currently sending to %s — leave this blank to keep it, or paste a new webhook URL to post to a different channel.', 'anyapi' ),
+                '<span id="slack-webhook-current"></span>'
+              );
+              ?>
+            </p>
+            <div class="error-message" id="slack-webhook-error"></div>
+          </div>
+          </div><!-- /#slack-webhook-block -->
+
+          <div class="form-group">
+            <label id="slack-mode-label"><?php esc_html_e( 'Message', 'anyapi' ); ?></label>
+            <?php if ( $slack_custom ) : ?>
+            <div class="slack-mode-selector" role="group" aria-labelledby="slack-mode-label">
+              <button class="slack-mode-btn active" data-slack-mode="preset" type="button">
+                <span class="mode-label"><?php esc_html_e( 'Preset', 'anyapi' ); ?></span>
+                <span class="mode-desc"><?php esc_html_e( 'Standard order summary', 'anyapi' ); ?></span>
+              </button>
+              <button class="slack-mode-btn" data-slack-mode="custom" type="button">
+                <span class="mode-label"><?php esc_html_e( 'Custom', 'anyapi' ); ?></span>
+                <span class="mode-desc"><?php esc_html_e( 'Write it yourself', 'anyapi' ); ?></span>
+              </button>
+            </div>
+            <div id="slack-message-wrap" hidden>
+              <textarea id="slack-message" class="widefat code-textarea" rows="5"></textarea>
+              <p class="help-text"><?php esc_html_e( 'Any {{variable}} from the order is available. Slack formatting works: *bold*, _italic_, <url|link>.', 'anyapi' ); ?></p>
+            </div>
+            <?php else : ?>
+            <div class="basic-mode-info">
+              <div class="info-icon">💬</div>
+              <div>
+                <p><?php esc_html_e( 'Order summary card — posted as a single message. Includes order number, customer, items (up to five), total and status. The order details are filled in for you.', 'anyapi' ); ?></p>
+              </div>
+            </div>
+            <div class="plan-inline-upgrade">
+              ✦ <?php esc_html_e( 'Want to write the message yourself?', 'anyapi' ); ?>&nbsp;
+              <a href="<?php echo esc_url( $upgrade_url ); ?>" target="_blank" rel="noopener" class="btn-inline-upgrade">
+                <?php esc_html_e( 'Lite lets you use any {{variable}} placeholder →', 'anyapi' ); ?>
+              </a>
+            </div>
+            <?php endif; ?>
+          </div>
+        </div><!-- /#dest-slack-fields -->
+
+        <div id="dest-sheets-fields" hidden
+             data-google-connected="<?php echo $g_connected ? '1' : '0'; ?>"
+             data-sheet-url="<?php echo esc_url( $g_sheet_url ); ?>"
+             data-sheet-name="<?php echo esc_attr( \Anyapi\Controller\GoogleSheets::SHEET_TITLE ); ?>"
+             data-sheet-pending="<?php echo esc_attr( __( 'Created with your first order', 'anyapi' ) ); ?>"
+             data-columns="<?php echo esc_attr( __( 'Standard', 'anyapi' ) . ': ' . implode( ', ', $g_columns ) ); ?>">
+          <?php if ( $g_connected ) : ?>
+          <div class="basic-mode-info">
+            <div class="info-icon">📊</div>
+            <div>
+              <strong><?php esc_html_e( 'From the Google Sheets Order Log template.', 'anyapi' ); ?></strong>
+              <p>
+                <?php esc_html_e( 'Connected as Google', 'anyapi' ); ?>
+                <?php if ( '' !== $g_sheet_url ) : ?>
+                &nbsp;·&nbsp;<a href="<?php echo esc_url( $g_sheet_url ); ?>" target="_blank" rel="noopener noreferrer"><?php esc_html_e( 'Open spreadsheet ↗', 'anyapi' ); ?></a>
+                <?php else : ?>
+                &nbsp;·&nbsp;<?php esc_html_e( 'Your spreadsheet will be created with your first order.', 'anyapi' ); ?>
+                <?php endif; ?>
+                &nbsp;·&nbsp;<a href="<?php echo esc_url( $g_settings ); ?>"><?php esc_html_e( 'Manage connection', 'anyapi' ); ?></a>
+              </p>
+            </div>
+          </div>
+          <div class="form-group">
+            <label id="sheets-columns-label"><?php esc_html_e( 'Columns', 'anyapi' ); ?></label>
+            <div class="sheets-column-selector" role="group" aria-labelledby="sheets-columns-label">
+              <div class="sheets-column-btn active">
+                <span class="mode-label"><?php esc_html_e( 'Standard', 'anyapi' ); ?></span>
+                <span class="mode-desc"><?php echo esc_html( implode( ', ', $g_columns ) ); ?></span>
+              </div>
+            </div>
+          </div>
+          <?php else : ?>
+          <div class="plan-inline-upgrade">
+            <span><?php esc_html_e( 'Connect your Google account in Settings before you set up a spreadsheet.', 'anyapi' ); ?></span>
+            <a href="<?php echo esc_url( $g_settings ); ?>" class="btn-inline-upgrade"><?php esc_html_e( 'Open Settings →', 'anyapi' ); ?></a>
+          </div>
+          <?php endif; ?>
+        </div><!-- /#dest-sheets-fields -->
 
         <div class="form-actions">
           <button class="oi-btn oi-btn--primary oi-btn--hero next-step" data-next="2" type="button">
@@ -278,11 +484,11 @@ $all_triggers = array(
         </div>
 
         <div class="action-tiles">
-          <?php foreach ( $all_triggers as $action => $t ) :
-            $locked = ! empty( $allowed_triggers ) && ! in_array( $action, $allowed_triggers, true );
+          <?php foreach ( $all_triggers as $trigger_key => $t ) :
+            $locked = ! empty( $allowed_triggers ) && ! in_array( $trigger_key, $allowed_triggers, true );
           ?>
           <div class="action-tile<?php echo $locked ? ' is-locked' : ''; ?>"
-               data-action="<?php echo esc_attr( $action ); ?>"
+               data-action="<?php echo esc_attr( $trigger_key ); ?>"
                data-locked="<?php echo $locked ? '1' : '0'; ?>"
                role="button" tabindex="0"
                aria-label="<?php echo esc_attr( $t['label'] ); ?>">
@@ -329,13 +535,13 @@ $all_triggers = array(
           <button class="filter-mode-btn<?php echo $json_locked ? ' is-locked' : ''; ?>"
                   data-mode="advanced" data-locked="<?php echo $json_locked ? '1' : '0'; ?>" type="button">
             <span class="mode-icon">🎛</span>
-            <span class="mode-label"><?php esc_html_e( 'Advanced', 'anyapi' ); ?> <?php if ( $json_locked ) echo '<span class="mode-lock-badge">Lite+</span>'; ?></span>
+            <span class="mode-label"><?php esc_html_e( 'Advanced', 'anyapi' ); ?> <?php if ( $json_locked ) echo '<span class="mode-lock-badge">' . esc_html__( 'Lite+', 'anyapi' ) . '</span>'; ?></span>
             <span class="mode-desc"><?php esc_html_e( 'Pick fields visually', 'anyapi' ); ?></span>
           </button>
           <button class="filter-mode-btn<?php echo $json_locked ? ' is-locked' : ''; ?>"
                   data-mode="expert" data-locked="<?php echo $json_locked ? '1' : '0'; ?>" type="button">
             <span class="mode-icon">⌨️</span>
-            <span class="mode-label"><?php esc_html_e( 'Expert', 'anyapi' ); ?> <?php if ( $json_locked ) echo '<span class="mode-lock-badge">Lite+</span>'; ?></span>
+            <span class="mode-label"><?php esc_html_e( 'Expert', 'anyapi' ); ?> <?php if ( $json_locked ) echo '<span class="mode-lock-badge">' . esc_html__( 'Lite+', 'anyapi' ) . '</span>'; ?></span>
             <span class="mode-desc"><?php esc_html_e( 'Edit raw JSON', 'anyapi' ); ?></span>
           </button>
         </div>
@@ -420,6 +626,14 @@ $all_triggers = array(
           <p class="help-text"><?php esc_html_e( 'Email destinations use the message body you write in Step 1. JSON filtering doesn\'t apply.', 'anyapi' ); ?></p>
         </div>
 
+        <div id="sheets-filter-note" hidden>
+          <p class="help-text"><?php esc_html_e( 'Spreadsheet destinations write fixed columns. JSON filtering doesn\'t apply.', 'anyapi' ); ?></p>
+        </div>
+
+        <div id="slack-filter-note" hidden>
+          <p class="help-text"><?php esc_html_e( 'The JSON filter does not apply to Slack — the message above is what gets sent.', 'anyapi' ); ?></p>
+        </div>
+
         <div class="form-actions">
           <button class="oi-btn oi-btn--ghost oi-btn--hero prev-step" data-prev="2" type="button">← <?php esc_html_e( 'Back', 'anyapi' ); ?></button>
           <button class="oi-btn oi-btn--primary oi-btn--hero next-step" data-next="4" type="button"><?php esc_html_e( 'Review →', 'anyapi' ); ?></button>
@@ -443,6 +657,10 @@ $all_triggers = array(
             <div class="summary-card summary-card--full"><span class="summary-label"><?php esc_html_e( 'Fields', 'anyapi' ); ?></span><span class="summary-value" id="summary-fields">—</span></div>
             <div class="summary-card summary-card--email" id="summary-to-card" hidden><span class="summary-label"><?php esc_html_e( 'Recipient', 'anyapi' ); ?></span><span class="summary-value" id="summary-to">—</span></div>
             <div class="summary-card summary-card--email" id="summary-subject-card" hidden><span class="summary-label"><?php esc_html_e( 'Subject', 'anyapi' ); ?></span><span class="summary-value" id="summary-subject">—</span></div>
+            <div class="summary-card" id="summary-channel-card" hidden><span class="summary-label"><?php esc_html_e( 'Channel', 'anyapi' ); ?></span><span class="summary-value" id="summary-channel">—</span><span class="summary-sub" id="summary-channel-sub"></span></div>
+            <div class="summary-card" id="summary-message-card" hidden><span class="summary-label"><?php esc_html_e( 'Message', 'anyapi' ); ?></span><span class="summary-value" id="summary-message">—</span><span class="summary-sub" id="summary-message-sub"></span></div>
+            <div class="summary-card" id="summary-sheet-card" hidden><span class="summary-label"><?php esc_html_e( 'Spreadsheet', 'anyapi' ); ?></span><span class="summary-value" id="summary-sheet">—</span></div>
+            <div class="summary-card" id="summary-columns-card" hidden><span class="summary-label"><?php esc_html_e( 'Columns', 'anyapi' ); ?></span><span class="summary-value" id="summary-columns">—</span></div>
           </div>
           <div id="save-status" class="save-status" style="display:none;"></div>
           <div class="step4-actions">

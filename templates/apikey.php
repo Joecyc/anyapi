@@ -18,6 +18,8 @@ $used_keys  = \Anyapi\PlanHelper::usedApiKeys();
 $limit_hit  = ( $key_limit !== PHP_INT_MAX && $used_keys >= $key_limit );
 $anyapi_upgrade_url = $limits['upgrade_url'];
 $show_limit  = ( $key_limit !== PHP_INT_MAX );
+$key_locked  = ( $limit_hit && $is_free );
+$note_only   = ( $limit_hit && ! $is_free );
 
 // ── Saved keys ───────────────────────────────────────────────────────────────
 $keys = get_option( 'anyapi_wc_apikey', array() );
@@ -25,52 +27,7 @@ $keys = get_option( 'anyapi_wc_apikey', array() );
 
 <div id="anyapi-apikey" class="wrap anyapi-page">
 
-  <!-- ======================================================================
-       Upgrade Modal
-  ====================================================================== -->
-  <div id="anyapi-apikey-upgrade-modal" class="upgrade-modal" role="dialog" aria-modal="true"
-       aria-labelledby="ak-modal-title" style="display:none;">
-    <div class="upgrade-modal__backdrop"></div>
-    <div class="upgrade-modal__box">
-      <button class="upgrade-modal__close" type="button" aria-label="Close">×</button>
-      <div class="upgrade-modal__icon">🚀</div>
-      <h2 class="upgrade-modal__title" id="ak-modal-title"><?php esc_html_e( 'Available on Lite', 'anyapi' ); ?></h2>
-      <p class="upgrade-modal__body" id="ak-modal-body"></p>
-      <div class="upgrade-modal__plans">
-        <div class="modal-plan modal-plan--current">
-          <div class="modal-plan__badge"><?php esc_html_e( 'Current', 'anyapi' ); ?></div>
-          <div class="modal-plan__name">Free</div>
-          <div class="modal-plan__price">$0</div>
-          <ul class="modal-plan__features">
-            <li class="feat--yes">1 API Key</li>
-            <li class="feat--yes">1 Email Destination</li>
-            <li class="feat--yes">3 Triggers</li>
-            <li class="feat--yes">500 API Calls/mo (throttled after limit)</li>
-            <li class="feat--yes">Real-time Log</li>
-            <li class="feat--no">JSON Filter</li>
-            <li class="feat--no">Log Search &amp; Stats</li>
-          </ul>
-        </div>
-        <div class="modal-plan modal-plan--highlight">
-          <div class="modal-plan__badge modal-plan__badge--pro">Most Popular</div>
-          <div class="modal-plan__name">Lite</div>
-          <div class="modal-plan__price">$79<span>/yr</span></div>
-          <ul class="modal-plan__features">
-            <li class="feat--yes">5 API Keys</li>
-            <li class="feat--yes">3 Email Destinations</li>
-            <li class="feat--yes">All Triggers</li>
-            <li class="feat--yes">Unlimited API Calls</li>
-            <li class="feat--yes">Full API Logs</li>
-            <li class="feat--yes">JSON Filter</li>
-            <li class="feat--yes">Log Search &amp; Stats</li>
-          </ul>
-        </div>
-      </div>
-      <a href="<?php echo esc_url( $anyapi_upgrade_url ); ?>" class="upgrade-modal__cta" target="_blank" rel="noopener">
-        <?php esc_html_e( 'See Lite pricing →', 'anyapi' ); ?>
-      </a>
-    </div>
-  </div>
+  <?php require __DIR__ . '/partials/upgrade-modal.php'; ?>
 
   <!-- ======================================================================
        Page header
@@ -105,10 +62,11 @@ $keys = get_option( 'anyapi_wc_apikey', array() );
       <?php endif; ?>
       <button
         id="ak-add-btn"
-        class="ak-btn ak-btn--primary<?php echo $limit_hit ? ' is-locked' : ''; ?>"
+        class="ak-btn ak-btn--primary<?php echo $key_locked ? ' is-locked' : ''; ?>"
         type="button"
-        <?php echo $limit_hit ? 'aria-disabled="true"' : ''; ?>
-        data-locked="<?php echo $limit_hit ? '1' : '0'; ?>"
+        <?php echo $key_locked ? 'aria-disabled="true"' : ''; ?>
+        data-locked="<?php echo $key_locked ? '1' : '0'; ?>"
+        data-limit-note="<?php echo $note_only ? '1' : '0'; ?>"
         data-upgrade-url="<?php echo esc_url( $anyapi_upgrade_url ); ?>"
       >
         <span class="ak-btn__icon">+</span>
@@ -116,6 +74,12 @@ $keys = get_option( 'anyapi_wc_apikey', array() );
       </button>
     </div>
   </div>
+
+  <?php if ( $show_limit && ! $is_free ) : ?>
+  <p id="ak-limit-note" class="ak-limit-note" role="status" tabindex="-1"<?php echo $note_only ? '' : ' hidden'; ?>>
+    <?php echo esc_html( \Anyapi\Controller\ApiKeyHandler::capNote( (int) $key_limit ) ); ?>
+  </p>
+  <?php endif; ?>
 
   <!-- ======================================================================
        Add / Edit form (hidden by default, shown via JS)
@@ -284,22 +248,22 @@ $keys = get_option( 'anyapi_wc_apikey', array() );
     <?php else : ?>
       <?php foreach ( $keys as $k ) :
         if ( empty( $k['id'] ) || empty( $k['name'] ) ) continue;
-        $type     = $k['type']   ?? 'bearer';
-        $status   = $k['status'] ?? 'active';
-        $is_active = ( $status === 'active' );
-        $type_label = $type === 'basic' ? 'Basic Auth' : 'Bearer Token';
-        $type_icon  = $type === 'basic' ? '🔑' : '🔐';
+        $key_type   = $k['type']   ?? 'bearer';
+        $key_status = $k['status'] ?? 'active';
+        $is_active = ( $key_status === 'active' );
+        $type_label = $key_type === 'basic' ? 'Basic Auth' : 'Bearer Token';
+        $type_icon  = $key_type === 'basic' ? '🔑' : '🔐';
         // Masked display of key
         $masked = '••••••••••••••••';
       ?>
       <div class="ak-card <?php echo $is_active ? 'is-active' : 'is-inactive'; ?>"
            data-id="<?php echo esc_attr( $k['id'] ); ?>"
            data-name="<?php echo esc_attr( $k['name'] ); ?>"
-           data-type="<?php echo esc_attr( $type ); ?>"
+           data-type="<?php echo esc_attr( $key_type ); ?>"
            data-key="<?php echo esc_attr( $k['key'] ?? '' ); ?>"
            data-username="<?php echo esc_attr( $k['username'] ?? '' ); ?>"
            data-password="<?php echo esc_attr( $k['password'] ?? '' ); ?>"
-           data-status="<?php echo esc_attr( $status ); ?>"
+           data-status="<?php echo esc_attr( $key_status ); ?>"
       >
         <div class="ak-card__header">
           <div class="ak-card__icon-wrap">
@@ -341,7 +305,7 @@ $keys = get_option( 'anyapi_wc_apikey', array() );
         <!-- Credential preview row -->
         <div class="ak-card__cred">
           <span class="ak-card__cred-label">
-            <?php echo $type === 'basic' ? esc_html__( 'Credentials', 'anyapi' ) : esc_html__( 'Token', 'anyapi' ); ?>
+            <?php echo $key_type === 'basic' ? esc_html__( 'Credentials', 'anyapi' ) : esc_html__( 'Token', 'anyapi' ); ?>
           </span>
           <code class="ak-card__cred-value" data-id="<?php echo esc_attr( $k['id'] ); ?>">
             <?php echo esc_html( $masked ); ?>

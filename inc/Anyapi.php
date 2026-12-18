@@ -144,10 +144,10 @@ class Anyapi {
       $this->subpages[] = array(
         'parent_slug' => self::MENU_SLUG,
         'page_title'  => 'AnyAPI Pro',
-        'menu_title'  => sprintf(
-          '<span class="tag small tag--new">%s</span>',
-          esc_html__( 'Upgrade', 'anyapi' )
-        ),
+        // Translate at admin_menu time; translating on plugins_loaded is too early.
+        'menu_title_cb' => static function (): string {
+          return sprintf( '<span class="tag small tag--new">%s</span>', esc_html__( 'Upgrade', 'anyapi' ) );
+        },
         'capability'  => 'manage_options',
         'menu_slug'   => anyapi_utm_url( 'https://anyapiplugin.com/pricing', 'plugin', 'upgrade' ),
         'callback'    => array(),
